@@ -321,6 +321,7 @@ export async function normalizeVideo({ listItem, detail, tags, pagesMedia, comme
   });
   return {
     source: listItem ? 'upload' : 'dynamic',
+    isCharging: Boolean(detail.is_upower_exclusive || detail.is_upower_exclusive_with_qa),
     aid: String(detail.aid || listItem?.aid || ''),
     bvid: detail.bvid || listItem?.bvid || '',
     title: detail.title || listItem?.title || '',

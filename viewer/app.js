@@ -274,10 +274,11 @@
     const firstPage = video.pages?.[0];
     const cached = (video.pages || []).some((page) => page.media?.cached);
     const badge = cached ? '<span class="video-badge">离线可播</span>' : '<span class="video-badge" style="background:rgba(0,0,0,.55)">仅首帧</span>';
+    const chargeBadge = video.isCharging ? '<span class="video-badge charge">充电专属</span>' : '';
     return `<article class="video-card" data-open-video="${esc(video.bvid)}" tabindex="0" role="button" aria-label="${esc(video.title)}">
       <div class="video-cover">
         <img src="${cover(video.cover)}" alt="" loading="lazy">
-        ${badge}
+        ${badge}${chargeBadge}
         <div class="video-play"><span>${icon('play')}</span></div>
         <span class="video-duration">${esc(formatDuration(video.duration || firstPage?.duration))}</span>
       </div>
@@ -366,6 +367,18 @@
     return new Set((S.videos || []).map((video) => video.bvid));
   }
 
+  function isChargingDynamic(item) {
+    if (!item) return false;
+    if (item.isOnlyFans) return true;
+    if (item.orig && isChargingDynamic(item.orig)) return true;
+    const bvid = item.videoCard?.bvid;
+    if (bvid) {
+      const video = (S.videos || []).find((entry) => entry.bvid === bvid);
+      if (video?.isCharging) return true;
+    }
+    return false;
+  }
+
   function dynamicGroup(item) {
     if (item.type === 'DYNAMIC_TYPE_AV') {
       const bvid = item.videoCard?.bvid || '';
@@ -392,6 +405,7 @@
       image: groupCounts.image || 0,
       text: groupCounts.text || 0,
       forward: groupCounts.forward || 0,
+      charging: all.filter((item) => isChargingDynamic(item)).length,
       article: groupCounts.article || 0,
       live: groupCounts.live || 0,
       other: groupCounts.other || 0,
@@ -402,6 +416,7 @@
       { id: 'image', label: '图文' },
       { id: 'text', label: '文字' },
       { id: 'forward', label: '转发' },
+      { id: 'charging', label: '充电' },
       { id: 'article', label: '专栏' },
       { id: 'live', label: '直播' },
       { id: 'other', label: '其他' },
@@ -415,6 +430,8 @@
         if (state.videoFilter === 'dynamic') return group === 'video-dynamic';
         return true;
       });
+    } else if (state.dynamicFilter === 'charging') {
+      list = all.filter((item) => isChargingDynamic(item));
     } else if (state.dynamicFilter !== 'all') {
       list = all.filter((item) => dynamicGroup(item) === state.dynamicFilter);
     }
@@ -429,7 +446,9 @@
       ? '投稿视频'
       : state.dynamicFilter === 'video' && state.videoFilter === 'dynamic'
         ? '动态视频'
-        : '';
+        : state.dynamicFilter === 'charging'
+          ? '充电专属'
+          : '';
     return `<main class="page"><div class="container">
       <div class="toolbar">
         <div class="toolbar-left"><h2 class="section-title" style="margin:0">动态</h2><span class="section-sub">共 ${all.length} 条${filterLabel ? ' · 当前：' + filterLabel : ''}</span></div>
@@ -543,7 +562,7 @@
     const text = shouldShowText ? `<div class="dynamic-text ${!detail && dynamic.text.length > 260 ? 'clamp' : ''}">${renderRichNodes(dynamic.richNodes, dynamic.text)}</div>${!detail && dynamic.text.length > 260 ? '<button class="expand-btn" data-expand>展开全文</button>' : ''}` : '';
     const embed = dynamic.videoCard ? renderVideoEmbed(dynamic.videoCard) : dynamic.articleCard ? renderArticleEmbed(dynamic.articleCard) : dynamic.liveCard ? renderLiveEmbed(dynamic.liveCard) : '';
     const topic = dynamic.topic ? `<span class="topic"># ${esc(dynamic.topic.name)}</span>` : '';
-    const pinned = (dynamic.isPinned ? '<span class="comment-badge top">置顶</span>' : '') + (dynamic.isOnlyFans ? '<span class="comment-badge charge">充电专属</span>' : '');
+    const pinned = (dynamic.isPinned ? '<span class="comment-badge top">置顶</span>' : '') + (isChargingDynamic(dynamic) ? '<span class="comment-badge charge">充电专属</span>' : '');
     const likeKey = 'dynamic:' + dynamic.id;
     const liked = Boolean(state.local.likes[likeKey]);
     const likeCount = (dynamic.stats?.like || 0) + (liked ? 1 : 0);

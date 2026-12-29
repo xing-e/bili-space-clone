@@ -40,6 +40,12 @@ console.log('SORT', JSON.stringify(sorted));
 await page.click('[data-tab="dynamics"]');
 await sleep(250);
 const chips = await page.$$eval('[data-dynamic-filter]', (els) => els.map((el) => el.textContent.trim()));
+await page.click('[data-dynamic-filter="charging"]');
+await sleep(200);
+const chargingCards = await page.evaluate(() => ({
+  cards: document.querySelectorAll('.dynamic-card').length,
+  badges: [...document.querySelectorAll('.dynamic-card .comment-badge.charge')].length,
+}));
 await page.click('[data-dynamic-filter="video"]');
 await sleep(200);
 const videoSub = await page.evaluate(() => ({
@@ -58,7 +64,7 @@ const textCards = await page.evaluate(() => document.querySelectorAll('.dynamic-
 await page.click('[data-dynamic-filter="forward"]');
 await sleep(200);
 const filteredDyn = await page.evaluate(() => ({ cards: document.querySelectorAll('.dynamic-card').length, chips: [...document.querySelectorAll('[data-dynamic-filter]')].map((el) => el.textContent.trim()) }));
-console.log('DYNAMIC_FILTER', JSON.stringify({ chips, videoSub, uploadCards, dynamicVideoCards, textCards, filteredDyn }));
+console.log('DYNAMIC_FILTER', JSON.stringify({ chips, chargingCards, videoSub, uploadCards, dynamicVideoCards, textCards, filteredDyn }));
 await page.click('[data-dynamic-filter="all"]');
 await sleep(200);
 const hasImage = await page.$('.image-grid img[data-lightbox]');
