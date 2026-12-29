@@ -85,6 +85,16 @@
     const sec = s % 60;
     return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}` : `${m}:${String(sec).padStart(2, '0')}`;
   }
+  function resolutionLabel(width, height) {
+    if (!width || !height) return '';
+    if (height >= 2160) return '4K';
+    if (height >= 1440) return '1440P';
+    if (height >= 1080) return '1080P';
+    if (height >= 720) return '720P';
+    if (height >= 480) return '480P';
+    return '360P';
+  }
+
   function avatar(url) {
     return esc(url || PLACEHOLDER);
   }
@@ -284,9 +294,15 @@
     });
   }
 
+  function videoQualityLabel(video) {
+    const candidates = [video.qualityLabel, ...(video.pages || []).map((page) => page.media?.qualityLabel)];
+    return candidates.find((label) => label && label !== '离线缓存') || '';
+  }
+
   function renderVideoCard(video) {
     const firstPage = video.pages?.[0];
     const cached = (video.pages || []).some((page) => page.media?.cached);
+    const quality = videoQualityLabel(video);
     const badge = cached ? '<span class="video-badge">离线可播</span>' : '<span class="video-badge" style="background:rgba(0,0,0,.55)">仅首帧</span>';
     const chargeBadge = video.isCharging ? '<span class="video-badge charge">充电专属</span>' : '';
     return `<article class="video-card" data-open-video="${esc(video.bvid)}" tabindex="0" role="button" aria-label="${esc(video.title)}">
@@ -297,7 +313,7 @@
         <span class="video-duration">${esc(formatDuration(video.duration || firstPage?.duration))}</span>
       </div>
       <h3 class="video-title">${esc(video.title)}</h3>
-      <div class="video-meta"><span>${formatCount(video.stat?.view)} 播放</span><span>${formatCount(video.stat?.danmaku)} 弹幕</span><span>${esc(formatDate(video.pubdate).slice(0, 10))}</span></div>
+      <div class="video-meta"><span>${formatCount(video.stat?.view)} 播放</span><span>${formatCount(video.stat?.danmaku)} 弹幕</span><span>${esc(formatDate(video.pubdate).slice(0, 10))}</span>${quality ? `<span>${esc(quality)}</span>` : ''}</div>
     </article>`;
   }
 
@@ -599,7 +615,7 @@
         typeLabel: '视频',
         title: video.title,
         snippet,
-        meta: `${video.bvid} · ${formatCount(video.stat?.view)} 播放 · ${formatCount(video.stat?.danmaku)} 弹幕`,
+        meta: `${video.bvid} · ${formatCount(video.stat?.view)} 播放 · ${formatCount(video.stat?.danmaku)} 弹幕${videoQualityLabel(video) ? ' · ' + videoQualityLabel(video) : ''}`,
         open: `data-open-video="${esc(video.bvid)}"`,
       });
     }
@@ -925,6 +941,7 @@
     const page = video.pages[pageIndex] || { page: 1, cid: '', part: video.title, duration: video.duration, media: {} };
     const media = page.media || {};
     const cached = Boolean(media.cached && media.videoPath);
+    const qualityLabel = cached ? (videoQualityLabel(video) || '已缓存') : '未缓存（仅首帧）';
     const danmaku = media.danmaku || [];
     const hasDanmaku = cached && danmaku.length > 0;
     const player = cached
@@ -952,7 +969,7 @@
         <div class="video-info">
           <h2 class="video-info-title">${esc(video.title)}</h2>
           <div class="video-info-meta">
-            <span>${formatCount(video.stat?.view)} 播放</span><span>${formatCount(video.stat?.danmaku)} 弹幕</span><span>${formatCount(video.stat?.like)} 点赞</span><span>${formatCount(video.stat?.coin)} 硬币</span><span>${formatCount(video.stat?.favorite)} 收藏</span><span>${formatCount(video.stat?.share)} 分享</span><span>${esc(formatDate(video.pubdate))}</span><span>${esc(video.bvid)}</span>
+            <span>${formatCount(video.stat?.view)} 播放</span><span>${formatCount(video.stat?.danmaku)} 弹幕</span><span>${formatCount(video.stat?.like)} 点赞</span><span>${formatCount(video.stat?.coin)} 硬币</span><span>${formatCount(video.stat?.favorite)} 收藏</span><span>${formatCount(video.stat?.share)} 分享</span><span>${esc(formatDate(video.pubdate))}</span><span>${esc(video.bvid)}</span><span id="video-quality-label">画质：${esc(qualityLabel)}</span>
           </div>
           <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px">
             <button class="btn btn-sm ${liked ? 'btn-ghost' : ''}" data-like="${esc(likeKey)}" data-base-like="${video.stat?.like || 0}" aria-pressed="${liked ? 'true' : 'false'}">${icon('like')}点赞 <span class="like-count">${formatCount(likeCount)}</span></button>
@@ -1264,6 +1281,14 @@
     const videoEl = document.getElementById('bili-video');
     if (!videoEl) return;
     const media = page?.media || {};
+    const qualityEl = document.getElementById('video-quality-label');
+    const updateQuality = () => {
+      if (!qualityEl || !videoEl.videoWidth || !videoEl.videoHeight) return;
+      const label = resolutionLabel(videoEl.videoWidth, videoEl.videoHeight);
+      if (label) qualityEl.textContent = '画质：' + label;
+    };
+    videoEl.addEventListener('loadedmetadata', updateQuality);
+    if (videoEl.readyState >= 1) updateQuality();
     const layer = document.getElementById('danmaku-layer');
     const key = `${video.bvid}:${page?.cid || ''}`;
     let lastSave = 0;
