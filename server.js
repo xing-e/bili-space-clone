@@ -293,7 +293,7 @@ app.get('/api/meta', async (req, res) => {
       runningJobs: runningJobs.size,
       queuedJobs: jobQueue.length,
       snapshots,
-      version: '1.0.10',
+      version: '1.0.11',
     });
   } catch (error) {
     res.status(500).json({ error: error.message });

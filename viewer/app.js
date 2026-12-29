@@ -113,8 +113,11 @@
   }
   function commentTotal(comments) {
     if (!comments) return 0;
-    let total = comments.top ? 1 : 0;
-    for (const item of comments.list || []) total += 1 + (item.replies?.length || 0);
+    let total = comments.top && (comments.top.rpid || comments.top.name || comments.top.content) ? 1 : 0;
+    for (const item of comments.list || []) {
+      if (!item || (!item.rpid && !item.name && !item.content)) continue;
+      total += 1 + (item.replies?.length || 0);
+    }
     return total;
   }
   function supplementKey(type, id) {
@@ -198,7 +201,7 @@
         return `<img class="rich-emoji" src="${esc(node.emoji.icon)}" alt="${esc(node.emoji.text || node.text || '')}" loading="lazy">`;
       }
       const text = esc(node.text || '').replace(/\n/g, '<br>');
-      if (node.type === 'RICH_TEXT_NODE_TYPE_AT') return `<span class="rich-at">${text}</span>`;
+      if (node.type === 'RICH_TEXT_NODE_TYPE_AT') return `<span class="rich-at"${node.rid ? ` title="B站 UID ${esc(node.rid)}" data-uid="${esc(node.rid)}"` : ''}>${text}</span>`;
       if (node.type === 'RICH_TEXT_NODE_TYPE_WEB') return `<span class="rich-link">${text}</span>`;
       return text;
     }).join('');
@@ -632,7 +635,7 @@
         typeLabel: dynamic.typeLabel || '动态',
         title,
         snippet,
-        meta: `${dynamic.author?.name || ''} · ${dynamic.pubText || formatDate(dynamic.pubTs)}`,
+        meta: `${dynamic.author?.name || ''}${dynamic.author?.mid ? ' · UID ' + dynamic.author.mid : ''} · ${dynamic.pubText || formatDate(dynamic.pubTs)}`,
         open: `data-open-dynamic="${esc(dynamic.id)}"`,
       });
     }
@@ -656,7 +659,7 @@
         typeLabel: '视频',
         title: video.title,
         snippet,
-        meta: `${video.bvid} · ${formatCount(video.stat?.view)} 播放 · ${formatCount(video.stat?.danmaku)} 弹幕${videoQualityLabel(video) ? ' · ' + videoQualityLabel(video) : ''}`,
+        meta: `${video.bvid}${video.owner?.mid ? ' · UP UID ' + video.owner.mid : ''} · ${formatCount(video.stat?.view)} 播放 · ${formatCount(video.stat?.danmaku)} 弹幕${videoQualityLabel(video) ? ' · ' + videoQualityLabel(video) : ''}`,
         open: `data-open-video="${esc(video.bvid)}"`,
       });
     }
@@ -676,7 +679,7 @@
         typeLabel: '专栏',
         title: article.title,
         snippet,
-        meta: `${article.author?.name || ''} · ${formatDate(article.publishTime)}`,
+        meta: `${article.author?.name || ''}${article.author?.mid ? ' · UID ' + article.author.mid : ''} · ${formatDate(article.publishTime)}`,
         open: `data-open-article="${esc(article.id)}"`,
       });
     }
@@ -1187,19 +1190,19 @@
     const liked = Boolean(state.local.likes[likeKey]);
     const likeCount = (dynamic.stats?.like || 0) + (liked ? 1 : 0);
     const commentButton = detail
-      ? `<button class="stat-btn" data-scroll-comments>${icon('comment')}<span>${formatCount(dynamic.stats?.comment)}</span></button>`
-      : `<button class="stat-btn" data-open-dynamic="${esc(dynamic.id)}">${icon('comment')}<span>${formatCount(dynamic.stats?.comment)}</span></button>`;
+      ? `<button class="stat-btn" data-scroll-comments>${icon('comment')}<span>评论 ${formatCount(dynamic.stats?.comment)}</span></button>`
+      : `<button class="stat-btn" data-open-dynamic="${esc(dynamic.id)}">${icon('comment')}<span>评论 ${formatCount(dynamic.stats?.comment)}</span></button>`;
     return `<article class="card dynamic-card" ${open}>
       <div class="dynamic-head">
         <img class="avatar-sm" src="${avatar(author.face)}" alt="" loading="lazy">
-        <div class="dynamic-author"><div class="dynamic-author-name">${esc(author.name || '')}${author.vip ? `<span class="vip-badge" style="font-size:10px;padding:1px 5px">${esc(author.vip)}</span>` : ''}${author.official ? '<span class="comment-badge up">认证</span>' : ''}${pinned}</div><div class="dynamic-time">${esc(dynamic.pubText || formatDate(dynamic.pubTs))}${dynamic.pubAction ? ' · ' + esc(dynamic.pubAction) : ''}${dynamic.location ? ' · ' + esc(dynamic.location) : ''}</div></div>
+        <div class="dynamic-author"><div class="dynamic-author-name">${esc(author.name || '')}${author.vip ? `<span class="vip-badge" style="font-size:10px;padding:1px 5px">${esc(author.vip)}</span>` : ''}${author.official ? '<span class="comment-badge up">认证</span>' : ''}${pinned}</div><div class="dynamic-time">${esc(dynamic.pubText || formatDate(dynamic.pubTs))}${dynamic.pubAction ? ' · ' + esc(dynamic.pubAction) : ''}${dynamic.location ? ' · ' + esc(dynamic.location) : ''}${author.mid ? ` · <span class="user-uid">UID ${esc(author.mid)}</span>` : ''}</div></div>
         <span class="dynamic-type">${esc(dynamic.typeLabel || '动态')}</span>
       </div>
       ${title}${text}${renderImageGrid(dynamic.images)}${embed}${topic}${renderOrig(dynamic.orig)}
       <div class="dynamic-stats">
-        <button class="stat-btn" data-like="${esc(likeKey)}" data-base-like="${dynamic.stats?.like || 0}" aria-pressed="${liked ? 'true' : 'false'}">${icon('like')}<span class="like-count">${formatCount(likeCount)}</span></button>
+        <button class="stat-btn" data-like="${esc(likeKey)}" data-base-like="${dynamic.stats?.like || 0}" aria-pressed="${liked ? 'true' : 'false'}">${icon('like')}<span>赞 <span class="like-count">${formatCount(likeCount)}</span></span></button>
         ${commentButton}
-        <button class="stat-btn" data-share="${esc(dynamic.jumpUrl || '')}">${icon('share')}<span>${formatCount(dynamic.stats?.forward)}</span></button>
+        <button class="stat-btn" data-share="${esc(dynamic.jumpUrl || '')}">${icon('share')}<span>转发 ${formatCount(dynamic.stats?.forward)}</span></button>
       </div>
     </article>`;
   }
@@ -1222,6 +1225,7 @@
       <div class="comment-main">
         <div class="comment-head">
           <span class="comment-name">${esc(comment.name || '匿名用户')}</span>
+          ${comment.mid ? `<span class="comment-uid">UID ${esc(comment.mid)}</span>` : ''}
           ${comment.isUp ? '<span class="comment-badge up">UP</span>' : ''}
           ${comment.isTop ? '<span class="comment-badge top">置顶</span>' : ''}
           ${comment.isVip ? '<span class="comment-badge">大会员</span>' : ''}
@@ -1262,9 +1266,9 @@
     const data = comments || { top: null, list: [], count: 0, fetched: 0, disabled: false, limitHit: false };
     const threadKey = options.threadKey;
     const local = getLocalComments(threadKey);
-    const list = data.list || [];
-    const top = data.top;
-    const fetched = data.fetched || ((top ? 1 : 0) + list.reduce((sum, item) => sum + 1 + (item.replies?.length || 0), 0));
+    const list = (data.list || []).filter((item) => item && (item.rpid || item.name || item.content));
+    const top = data.top && (data.top.rpid || data.top.name || data.top.content) ? data.top : null;
+    const fetched = (top ? 1 : 0) + list.reduce((sum, item) => sum + 1 + (item.replies?.length || 0), 0);
     const count = data.count || 0;
     let summary = '';
     if (data.disabled) summary = '评论区已关闭';
@@ -1343,7 +1347,7 @@
         <div class="video-info">
           <h2 class="video-info-title">${esc(video.title)}</h2>
           <div class="video-info-meta">
-            <span>${formatCount(video.stat?.view)} 播放</span><span>${formatCount(video.stat?.danmaku)} 弹幕</span><span>${formatCount(video.stat?.like)} 点赞</span><span>${formatCount(video.stat?.coin)} 硬币</span><span>${formatCount(video.stat?.favorite)} 收藏</span><span>${formatCount(video.stat?.share)} 分享</span><span>${esc(formatDate(video.pubdate))}</span><span>${esc(video.bvid)}</span><span id="video-quality-label">画质：${esc(qualityLabel)}</span>
+            <span>${formatCount(video.stat?.view)} 播放</span><span>${formatCount(video.stat?.danmaku)} 弹幕</span><span>${formatCount(video.stat?.like)} 点赞</span><span>${formatCount(video.stat?.coin)} 硬币</span><span>${formatCount(video.stat?.favorite)} 收藏</span><span>${formatCount(video.stat?.share)} 分享</span><span>${esc(formatDate(video.pubdate))}</span>${video.owner?.mid ? `<span>UP ${esc(video.owner.name || '')} · UID ${esc(video.owner.mid)}</span>` : ''}<span>${esc(video.bvid)}</span><span id="video-quality-label">画质：${esc(qualityLabel)}</span>
           </div>
           <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px">
             <button class="btn btn-sm ${liked ? 'btn-ghost' : ''}" data-like="${esc(likeKey)}" data-base-like="${video.stat?.like || 0}" aria-pressed="${liked ? 'true' : 'false'}">${icon('like')}点赞 <span class="like-count">${formatCount(likeCount)}</span></button>
@@ -1385,7 +1389,7 @@
         <button class="modal-close" data-close-modal aria-label="关闭">×</button>
         <div class="modal-head">
           <h2 class="modal-title">${esc(article.title)}</h2>
-          <div class="modal-sub"><span>${esc(article.author?.name || '')}</span><span>${esc(formatDate(article.publishTime))}</span><span>${formatCount(article.stats?.view)} 阅读</span><span>${formatCount(article.stats?.reply)} 评论</span></div>
+          <div class="modal-sub"><span>${esc(article.author?.name || '')}</span>${article.author?.mid ? `<span>UID ${esc(article.author.mid)}</span>` : ''}<span>${esc(formatDate(article.publishTime))}</span><span>${formatCount(article.stats?.view)} 阅读</span><span>${formatCount(article.stats?.reply)} 评论</span></div>
         </div>
         <div class="modal-body">
           <div class="article-content" data-lightbox-group>

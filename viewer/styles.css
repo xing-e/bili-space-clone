@@ -555,3 +555,7 @@ mark { background: #fff0b3; color: inherit; padding: 0 2px; border-radius: 3px; 
   #supplement-selected-count { flex: 1 1 100%; }
   .supplement-progress-head { flex-direction: column; }
 }
+
+.comment-uid, .user-uid { color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; font-weight: 500; }
+.comment-uid { padding: 1px 5px; border-radius: 4px; background: #f5f6f7; }
+.rich-at[data-uid] { cursor: help; }

@@ -14,6 +14,7 @@ import {
   normalizeCollections,
   recomputeProfileStats,
   countComments,
+  pruneEmptyComments,
 } from './normalize.js';
 import { directorySize, ensureDir, formatBytes, writeJson } from './util.js';
 
@@ -375,6 +376,12 @@ export class ResumeJob {
       snapshot.dynamics = snapshot.dynamics || [];
       snapshot.articles = snapshot.articles || [];
       snapshot.collections = snapshot.collections || [];
+      for (const video of snapshot.videos) pruneEmptyComments(video.comments);
+      for (const dynamic of snapshot.dynamics) {
+        pruneEmptyComments(dynamic.comments);
+        if (dynamic.orig) pruneEmptyComments(dynamic.orig.comments);
+      }
+      for (const article of snapshot.articles) pruneEmptyComments(article.comments);
       this.initialComments = cachedCommentCount(snapshot);
       this.initialCounts = {
         videos: snapshot.videos.length,

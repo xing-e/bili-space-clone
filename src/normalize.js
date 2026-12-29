@@ -133,9 +133,11 @@ export async function normalizeComments(payload, ctx) {
   if (!payload) {
     return { top: null, list: [], count: 0, fetched: 0, disabled: false, limitHit: false };
   }
+  const topRaw = payload.top && (payload.top.rpid || payload.top.rpid_str) ? payload.top : null;
+  const listRaw = (payload.list || []).filter((item) => item && (item.rpid || item.rpid_str));
   const [top, list] = await Promise.all([
-    payload.top ? localizeComment(payload.top, ctx) : null,
-    Promise.all((payload.list || []).map((item) => localizeComment(item, ctx))),
+    topRaw ? localizeComment(topRaw, ctx) : null,
+    Promise.all(listRaw.map((item) => localizeComment(item, ctx))),
   ]);
   return {
     top,
@@ -147,10 +149,24 @@ export async function normalizeComments(payload, ctx) {
   };
 }
 
+export function pruneEmptyComments(comments) {
+  if (!comments) return comments;
+  const clean = (comment) => {
+    if (!comment) return null;
+    if (!(comment.rpid || comment.name || comment.content)) return null;
+    if (Array.isArray(comment.replies)) comment.replies = comment.replies.map(clean).filter(Boolean);
+    return comment;
+  };
+  comments.top = clean(comments.top);
+  comments.list = (comments.list || []).map(clean).filter(Boolean);
+  return comments;
+}
+
 export function countComments(payload) {
   if (!payload) return 0;
-  let count = payload.top ? 1 : 0;
+  let count = payload.top && (payload.top.rpid || payload.top.rpid_str) ? 1 : 0;
   for (const item of payload.list || []) {
+    if (!item || (!item.rpid && !item.rpid_str)) continue;
     count += 1 + (item.replies?.length || 0);
   }
   return count;
@@ -159,7 +175,7 @@ export function countComments(payload) {
 async function normalizeDynamicAuthor(author, assets) {
   if (!author) return null;
   return {
-    mid: String(author.mid || ''),
+    mid: String(author.mid_str || author.mid || ''),
     name: author.name || '',
     face: await assets.localize(author.face || ''),
     vip: author.vip?.label?.text || '',
@@ -334,7 +350,7 @@ export async function normalizeVideo({ listItem, detail, tags, pagesMedia, comme
     copyright: Number(detail.copyright || 0),
     dynamic: detail.dynamic || '',
     owner: {
-      mid: String(detail.owner?.mid || listItem?.mid || ''),
+      mid: String(detail.owner?.mid_str || detail.owner?.mid || listItem?.mid_str || listItem?.mid || ''),
       name: detail.owner?.name || listItem?.author || '',
       face: ownerFace,
     },
@@ -381,7 +397,7 @@ export async function normalizeArticle({ listItem, detail, comments, assets }) {
     summary: listItem?.summary || '',
     cover,
     author: {
-      mid: String(listItem?.author?.mid || ''),
+      mid: String(listItem?.author?.mid_str || listItem?.author?.mid || ''),
       name: listItem?.author?.name || '',
       face: authorFace,
     },

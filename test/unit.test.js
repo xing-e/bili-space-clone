@@ -5,6 +5,7 @@ import path from 'node:path';
 import { BiliClient, parseDanmakuXml, normalizeComment, extractArticleBlocks } from '../src/bili.js';
 import { formatDuration, normalizeUrl, formatBytes, stripHtml } from '../src/util.js';
 import { ResumeJob } from '../src/resume.js';
+import { normalizeComments, countComments, pruneEmptyComments } from '../src/normalize.js';
 import { MIRRORS_DIR, VIEWER_DIR } from '../src/config.js';
 
 test('WBI 签名与文档示例一致', () => {
@@ -42,6 +43,8 @@ test('评论字段归一化', () => {
     replies: [{ rpid: 124, mid: 100, member: { uname: '回复者' }, content: { message: '回复' } }],
   }, { ownerMid: '99' });
   assert.equal(comment.rpid, '123');
+  assert.equal(comment.mid, '99');
+  assert.equal(comment.replies[0].mid, '100');
   assert.equal(comment.isUp, true);
   assert.equal(comment.isVip, true);
   assert.equal(comment.like, 7);
@@ -172,4 +175,24 @@ test('定向补充只抓取选中的评论和弹幕', async () => {
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
+});
+
+test('忽略空置顶评论占位', async () => {
+  const payload = {
+    top: {},
+    list: [{ rpid: '1', mid: '7', content: '正常评论' }],
+  };
+  const result = await normalizeComments(payload, {
+    assets: { localize: async (url) => url },
+    ownerMid: '7',
+  });
+  assert.equal(result.top, null);
+  assert.equal(result.list.length, 1);
+  assert.equal(result.list[0].mid, '7');
+  assert.equal(countComments(result), 1);
+
+  const legacy = { top: {}, list: [{ rpid: '1', mid: '7', content: '旧镜像评论' }] };
+  pruneEmptyComments(legacy);
+  assert.equal(legacy.top, null);
+  assert.equal(legacy.list.length, 1);
 });

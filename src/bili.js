@@ -471,7 +471,7 @@ export class BiliClient {
         result.count = Number(cursor.all_count || data.page?.count || result.count || 0);
         if (page === 0) {
           const top = data.top || data.upper?.top || null;
-          if (top) {
+          if (top && (top.rpid || top.rpid_str)) {
             result.top = normalizeComment(top, { ownerMid: this.user?.mid || null, isTop: true });
             result.fetched += 1;
             seen.add(String(top.rpid_str || top.rpid));
