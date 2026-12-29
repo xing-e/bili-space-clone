@@ -487,7 +487,7 @@ export class CrawlJob {
     const snapshot = {
       schema: 1,
       app: 'BiliSpace Clone',
-      appVersion: '1.0.0',
+      appVersion: '1.0.1',
       capturedAt,
       mid: this.mid,
       profile,
