@@ -283,6 +283,7 @@ export async function normalizeDynamicItem(raw, ctx, depth = 0) {
     commentCount: toNumber(stat.comment?.count),
     commentDisabled: Boolean(stat.comment?.forbidden || stat.comment?.disabled),
     isPinned: modules.module_tag?.text === '置顶',
+    isOnlyFans: Boolean(raw.basic?.is_only_fans),
     jumpUrl: opus?.jump_url
       ? `https:${opus.jump_url}`
       : major.archive?.jump_url
@@ -437,4 +438,30 @@ export function recomputeProfileStats(profile, videos, dynamics, articles) {
     dynamics.reduce((sum, dynamic) => sum + (dynamic.stats?.comment || 0), 0) +
     articles.reduce((sum, article) => sum + (article.stats?.reply || 0), 0);
   return stats;
+}
+
+export function mergeDynamicContent(feed, detail) {
+  if (!detail) return feed;
+  if (!feed) return detail;
+  const feedStats = feed.stats || {};
+  const detailStats = detail.stats || {};
+  return {
+    ...feed,
+    text: feed.text || detail.text || '',
+    richNodes: feed.richNodes?.length ? feed.richNodes : detail.richNodes || [],
+    title: feed.title || detail.title || '',
+    images: feed.images?.length ? feed.images : detail.images || [],
+    videoCard: feed.videoCard || detail.videoCard || null,
+    articleCard: feed.articleCard || detail.articleCard || null,
+    liveCard: feed.liveCard || detail.liveCard || null,
+    orig: feed.orig || detail.orig || null,
+    stats: {
+      like: Math.max(Number(feedStats.like || 0), Number(detailStats.like || 0)),
+      comment: Math.max(Number(feedStats.comment || 0), Number(detailStats.comment || 0)),
+      forward: Math.max(Number(feedStats.forward || 0), Number(detailStats.forward || 0)),
+    },
+    commentCount: Math.max(Number(feed.commentCount || 0), Number(detail.commentCount || 0)),
+    commentDisabled: Boolean(feed.commentDisabled || detail.commentDisabled),
+    isOnlyFans: Boolean(feed.isOnlyFans || detail.isOnlyFans),
+  };
 }

@@ -9,6 +9,7 @@ import path from 'node:path';
 import { BUILDS_DIR, DATA_DIR, HOST, MIRRORS_DIR, PORT, PUBLIC_DIR, UA } from './src/config.js';
 import { BiliClient } from './src/bili.js';
 import { CrawlJob } from './src/crawl.js';
+import { ResumeJob } from './src/resume.js';
 import { detectFfmpeg } from './src/media.js';
 import { directorySize, ensureDir, readJson, sleep, writeJson } from './src/util.js';
 
@@ -154,6 +155,7 @@ function cleanOptions(body = {}) {
     includeCollections: body.includeCollections !== false,
     maxVideos,
     maxDynamics,
+    forceComments: body.forceComments === true,
   };
 }
 
@@ -308,7 +310,14 @@ app.post('/api/crawl', async (req, res) => {
       return res.status(401).json({ error: '请先扫码登录 B 站账号，或选择游客模式' });
     }
     const options = cleanOptions(req.body);
-    const job = new CrawlJob({ mid, options, client });
+    let job;
+    if (req.body?.resume) {
+      const meta = await readJson(path.join(MIRRORS_DIR, mid, 'meta.json'), null);
+      if (!meta) return res.status(404).json({ error: '该 UID 还没有离线镜像，无法继续复刻' });
+      job = new ResumeJob({ mid, options, client });
+    } else {
+      job = new CrawlJob({ mid, options, client });
+    }
     jobs.set(job.id, job);
     activeJobId = job.id;
     if (jobs.size > 30) {

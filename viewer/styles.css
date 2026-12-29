@@ -335,6 +335,7 @@ img { display: block; max-width: 100%; }
 .comment-badge.up { background: var(--pink-soft); color: var(--pink-deep); }
 .comment-badge.top { background: #fff4e5; color: #b26a00; }
 .comment-badge.local { background: var(--blue-soft); color: #008ac5; }
+.comment-badge.charge { background: #fff4e5; color: #b26a00; }
 .comment-text { margin: 5px 0 0; color: #2d2f33; font-size: 13px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
 .comment-pics { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .comment-pics img { width: 82px; height: 82px; object-fit: cover; border-radius: 8px; cursor: zoom-in; }
@@ -449,3 +450,6 @@ img { display: block; max-width: 100%; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }
 }
+
+.live-banner { position: fixed; right: 18px; top: 78px; z-index: 80; padding: 8px 13px; border-radius: 999px; background: rgba(24,25,28,.88); color: #fff; font-size: 11px; font-weight: 600; box-shadow: 0 8px 22px rgba(0,0,0,.18); backdrop-filter: blur(8px); }
+@media (max-width: 860px) { .live-banner { top: 68px; right: 12px; font-size: 10px; } }

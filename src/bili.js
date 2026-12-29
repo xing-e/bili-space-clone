@@ -561,6 +561,20 @@ export class BiliClient {
     return all;
   }
 
+  async fetchDynamicDetail(id, { signal } = {}) {
+    const json = await this.api(
+      '/x/polymer/web-dynamic/v1/detail',
+      { id },
+      { referer: `https://www.bilibili.com/opus/${id}`, signal },
+    );
+    if (json.code !== 0) {
+      const error = new Error(json.message || '无法读取动态详情');
+      error.code = json.code;
+      throw error;
+    }
+    return json.data?.item || null;
+  }
+
   async fetchVideoDetail(bvid, { signal } = {}) {
     const json = await this.api(
       '/x/web-interface/view',

@@ -484,7 +484,7 @@
     const text = shouldShowText ? `<div class="dynamic-text ${!detail && dynamic.text.length > 260 ? 'clamp' : ''}">${renderRichNodes(dynamic.richNodes, dynamic.text)}</div>${!detail && dynamic.text.length > 260 ? '<button class="expand-btn" data-expand>展开全文</button>' : ''}` : '';
     const embed = dynamic.videoCard ? renderVideoEmbed(dynamic.videoCard) : dynamic.articleCard ? renderArticleEmbed(dynamic.articleCard) : dynamic.liveCard ? renderLiveEmbed(dynamic.liveCard) : '';
     const topic = dynamic.topic ? `<span class="topic"># ${esc(dynamic.topic.name)}</span>` : '';
-    const pinned = dynamic.isPinned ? '<span class="comment-badge top">置顶</span>' : '';
+    const pinned = (dynamic.isPinned ? '<span class="comment-badge top">置顶</span>' : '') + (dynamic.isOnlyFans ? '<span class="comment-badge charge">充电专属</span>' : '');
     const likeKey = 'dynamic:' + dynamic.id;
     const liked = Boolean(state.local.likes[likeKey]);
     const likeCount = (dynamic.stats?.like || 0) + (liked ? 1 : 0);
@@ -1242,4 +1242,10 @@
   const initialHash = location.hash.replace('#', '');
   if (tabsList().some((item) => item.id === initialHash)) state.tab = initialHash;
   renderApp();
+  if (new URLSearchParams(location.search).has('live')) {
+    const banner = document.createElement('div');
+    banner.className = 'live-banner';
+    banner.textContent = '实时镜像 · 抓取进行中，刷新页面查看最新内容';
+    document.body.appendChild(banner);
+  }
 })();

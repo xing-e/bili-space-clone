@@ -28,14 +28,18 @@ const info = await page.evaluate(() => ({
 }));
 console.log('LANDING', JSON.stringify(info, null, 2));
 await page.screenshot({ path: 'shot-landing.png', fullPage: false });
-await page.click('[data-action="guest-mode"]');
-await new Promise((r) => setTimeout(r, 300));
-const guest = await page.evaluate(() => ({
-  startDisabled: document.querySelector('#start-crawl')?.disabled,
-  startText: document.querySelector('#start-crawl')?.textContent,
-  login: document.querySelector('#login-pill')?.textContent,
-  banner: document.querySelector('.guest-banner')?.textContent,
-}));
-console.log('GUEST', JSON.stringify(guest, null, 2));
+if (await page.$('[data-action="guest-mode"]')) {
+  await page.click('[data-action="guest-mode"]');
+  await new Promise((r) => setTimeout(r, 300));
+  const guest = await page.evaluate(() => ({
+    startDisabled: document.querySelector('#start-crawl')?.disabled,
+    startText: document.querySelector('#start-crawl')?.textContent,
+    login: document.querySelector('#login-pill')?.textContent,
+    banner: document.querySelector('.guest-banner')?.textContent,
+  }));
+  console.log('GUEST', JSON.stringify(guest, null, 2));
+} else {
+  console.log('GUEST', 'already logged in; skipped guest-mode click');
+}
 console.log('ERRORS', JSON.stringify(errors, null, 2));
 await browser.close();

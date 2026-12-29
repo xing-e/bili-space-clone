@@ -276,8 +276,8 @@
     };
   }
 
-  async function startCrawl() {
-    const mid = String(uidInput?.value || '').trim();
+  async function startCrawl(resume = false, resumeMid = '') {
+    const mid = String(resume ? resumeMid : (uidInput?.value || '')).trim();
     if (!/^\d{1,20}$/.test(mid)) {
       toast('请输入正确的 UID（纯数字）');
       uidInput?.focus();
@@ -296,7 +296,7 @@
     try {
       const data = await api('/api/crawl', {
         method: 'POST',
-        body: JSON.stringify({ mid, ...getOptions() }),
+        body: JSON.stringify({ mid, resume, ...getOptions() }),
       });
       state.job = data.job;
       showProgress(true);
@@ -334,7 +334,7 @@
       cancelled: { text: '已取消', cls: 'pill-soft' },
     };
     const st = statusMap[job.status] || statusMap.queued;
-    const title = job.status === 'complete' ? '复刻完成' : job.status === 'error' ? '复刻失败' : job.status === 'cancelled' ? '任务已取消' : `正在复刻 UID ${job.mid}`;
+    const title = job.status === 'complete' ? (job.resume ? '增量复刻完成' : '复刻完成') : job.status === 'error' ? (job.resume ? '继续复刻失败' : '复刻失败') : job.status === 'cancelled' ? '任务已取消' : `${job.resume ? '正在继续复刻' : '正在复刻'} UID ${job.mid}`;
     const titleEl = $('progress-title');
     if (titleEl) titleEl.textContent = title;
     const statusEl = $('progress-status');
@@ -349,6 +349,16 @@
     if (percent) percent.textContent = pct + '%';
     const message = $('progress-message');
     if (message) message.textContent = job.message || '';
+    const liveEl = $('progress-live');
+    if (liveEl) {
+      if (job.livePath && ['running', 'queued'].includes(job.status)) {
+        liveEl.classList.remove('hidden');
+        liveEl.innerHTML = `<a class="btn btn-sm btn-blue" href="${esc(job.livePath)}?live=1" target="_blank" rel="noopener">边抓边看</a><span class="hint">镜像会随抓取进度更新，刷新页面即可查看最新内容。</span>`;
+      } else {
+        liveEl.classList.add('hidden');
+        liveEl.innerHTML = '';
+      }
+    }
     const countsEl = $('progress-counts');
     if (countsEl) {
       const c = job.counts || {};
@@ -469,6 +479,7 @@
           <div class="snapshot-stats"><span>${esc(formatDate(item.capturedAt))}</span><span>${esc(formatBytes(item.sizeBytes || 0))}</span></div>
           <div class="snapshot-foot">
             <a class="btn btn-primary btn-sm" href="${esc(base)}" target="_blank" rel="noopener">打开镜像</a>
+            <button class="btn btn-sm btn-blue" type="button" data-action="resume-snapshot" data-mid="${esc(item.mid)}" data-name="${esc(item.name || '')}">继续复刻</button>
             <a class="btn btn-sm" href="/api/snapshots/${esc(item.mid)}/zip">下载 ZIP</a>
             <button class="btn btn-sm btn-danger" type="button" data-action="delete-snapshot" data-mid="${esc(item.mid)}" data-name="${esc(item.name || '')}">删除</button>
           </div>
@@ -581,6 +592,15 @@
     const action = target.dataset.action;
     if (action === 'import-zip') {
       zipInput?.click();
+      return;
+    }
+    if (action === 'resume-snapshot') {
+      if (!state.loggedIn && !state.guest) {
+        toast('请先扫码登录，或使用游客模式');
+        return;
+      }
+      if (!confirm('继续复刻会保留已有内容，并补抓缺失的评论、动态、视频等。继续吗？')) return;
+      startCrawl(true, target.dataset.mid || '');
       return;
     }
     if (action === 'use-example') {

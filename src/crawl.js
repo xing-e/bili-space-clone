@@ -8,6 +8,7 @@ import {
   normalizeProfile,
   normalizeComments,
   normalizeDynamicItem,
+  mergeDynamicContent,
   normalizeVideo,
   normalizeArticle,
   normalizeCollections,
@@ -310,6 +311,17 @@ export class CrawlJob {
           let dynamic;
           try {
             dynamic = await normalizeDynamicItem(raw, ctx);
+            if (raw.basic?.is_only_fans && (!dynamic.text || !dynamic.images?.length)) {
+              try {
+                const detailRaw = await this.client.fetchDynamicDetail(raw.id_str, { signal: this.signal });
+                if (detailRaw) {
+                  const detailDynamic = await normalizeDynamicItem(detailRaw, ctx);
+                  dynamic = mergeDynamicContent(dynamic, detailDynamic);
+                }
+              } catch (error) {
+                this.log(`充电动态 ${raw.id_str} 详情读取失败，使用列表数据：${error.message}`, 'warn');
+              }
+            }
           } catch (error) {
             this.fail(`动态 ${raw.id_str || index + 1} 解析失败：${error.message}`);
             continue;
