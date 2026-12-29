@@ -12,6 +12,7 @@
     jobs: [],
     jobsTimer: null,
     jobsRefreshing: false,
+    finishedJobsOpen: false,
     maxConcurrentJobs: 2,
   };
 
@@ -415,7 +416,21 @@
     const summary = $('job-summary');
     if (summary) summary.textContent = active > 0 ? `${active} 个进行中 / ${jobs.length} 个任务` : `${jobs.length} 个任务`;
     const list = $('jobs-list');
-    if (list) list.innerHTML = jobs.map(renderJobCard).join('');
+    if (!list) return;
+    const collapsedStatuses = ['complete', 'cancelled'];
+    const visibleJobs = jobs.filter((job) => !collapsedStatuses.includes(job.status));
+    const finishedJobs = jobs.filter((job) => collapsedStatuses.includes(job.status));
+    const visibleHtml = visibleJobs.map(renderJobCard).join('');
+    const finishedHtml = finishedJobs.length
+      ? `<div class="job-group">
+          <button class="job-group-toggle" type="button" data-action="toggle-finished-jobs" data-toggle-finished aria-expanded="${state.finishedJobsOpen ? 'true' : 'false'}">
+            <span>已完成 / 已取消（${finishedJobs.length}）</span>
+            <span class="job-group-chevron">${state.finishedJobsOpen ? '收起 ▲' : '展开 ▼'}</span>
+          </button>
+          <div class="job-group-list${state.finishedJobsOpen ? '' : ' hidden'}">${finishedJobs.map(renderJobCard).join('')}</div>
+        </div>`
+      : '';
+    list.innerHTML = visibleHtml + finishedHtml;
   }
 
   async function refreshJobs() {
@@ -652,6 +667,11 @@
     }
     if (action === 'cancel-job') {
       cancelJob(target.dataset.jobId || '');
+      return;
+    }
+    if (action === 'toggle-finished-jobs') {
+      state.finishedJobsOpen = !state.finishedJobsOpen;
+      renderJobs();
       return;
     }
     if (action === 'delete-snapshot') {
