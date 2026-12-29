@@ -30,5 +30,13 @@
   },
   "engines": {
     "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/xing-e/bili-space-clone.git"
+  },
+  "homepage": "https://github.com/xing-e/bili-space-clone#readme",
+  "bugs": {
+    "url": "https://github.com/xing-e/bili-space-clone/issues"
   }
 }

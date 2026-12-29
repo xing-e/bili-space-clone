@@ -1,5 +1,7 @@
 # BiliSpace 复刻机
 
+[![GitHub](https://img.shields.io/badge/GitHub-xing--e%2Fbili--space--clone-181717?logo=github)](https://github.com/xing-e/bili-space-clone)
+
 把一个 B 站个人主页抓取成一个**可离线浏览、可点击交互的本地镜像**。
 
 扫码登录 B 站账号 → 输入目标 UID → 选择是否缓存视频 → 程序抓取资料、投稿、动态、专栏、合集、评论、弹幕和图片 → 生成一个双击 `index.html` 就能打开的空间镜像。
