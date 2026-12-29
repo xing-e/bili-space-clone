@@ -62,6 +62,9 @@ export class ResumeJob {
     this.signal = this.controller.signal;
     this.cancelled = false;
     this.failures = [];
+    this.commentsAdded = 0;
+    this.initialComments = 0;
+    this.initialCounts = null;
     this.state = {
       id: this.id,
       mid: this.mid,
@@ -180,7 +183,14 @@ export class ResumeJob {
       });
       const normalized = await normalizeComments(payload, ctx);
       const newFetched = countComments(normalized);
-      if (newFetched >= oldFetched) return normalized;
+      if (newFetched >= oldFetched) {
+        const added = newFetched - oldFetched;
+        if (added > 0) {
+          this.commentsAdded += added;
+          this.log(`补充评论 ${added} 条，已有评论 ${newFetched} 条（${oldFetched}+${added}） · ${label}`);
+        }
+        return normalized;
+      }
       return existing || normalized;
     } catch (error) {
       if (error?.name === 'AbortError') throw error;
@@ -199,6 +209,14 @@ export class ResumeJob {
       snapshot.dynamics = snapshot.dynamics || [];
       snapshot.articles = snapshot.articles || [];
       snapshot.collections = snapshot.collections || [];
+      this.initialComments = cachedCommentCount(snapshot);
+      this.initialCounts = {
+        videos: snapshot.videos.length,
+        dynamics: snapshot.dynamics.length,
+        articles: snapshot.articles.length,
+        collections: snapshot.collections.length,
+        comments: this.initialComments,
+      };
       const assets = new AssetStore({
         dir: this.mirrorDir,
         client: this.client,
@@ -605,7 +623,9 @@ export class ResumeJob {
           if ((index + 1) % 10 === 0) await this.writeLive(snapshot, assets);
         }
         await this.writeLive(snapshot, assets);
-        this.log(`评论补抓完成：${this.state.counts.comments} 条`);
+        const finalComments = cachedCommentCount(snapshot);
+        const addedComments = Math.max(0, finalComments - this.initialComments);
+        this.log(`评论补抓完成：本次补充 ${addedComments} 条，已有评论 ${finalComments} 条（${this.initialComments}+${addedComments}）`);
       }
 
       if (snapshot.profile) {
@@ -678,6 +698,14 @@ export class ResumeJob {
       this.setStage('done', 100, '增量复刻完成');
       this.state.status = 'complete';
       this.state.finishedAt = Date.now();
+      const added = this.initialCounts ? {
+        videos: Math.max(0, snapshot.videos.length - this.initialCounts.videos),
+        dynamics: Math.max(0, snapshot.dynamics.length - this.initialCounts.dynamics),
+        articles: Math.max(0, snapshot.articles.length - this.initialCounts.articles),
+        collections: Math.max(0, snapshot.collections.length - this.initialCounts.collections),
+        comments: Math.max(0, cachedCommentCount(snapshot) - this.initialCounts.comments),
+      } : { videos: 0, dynamics: 0, articles: 0, collections: 0, comments: 0 };
+      this.log(`本次补充：投稿 +${added.videos}、动态 +${added.dynamics}、专栏 +${added.articles}、合集 +${added.collections}、评论 +${added.comments}（原有 ${this.initialCounts?.comments ?? 0}，现有 ${snapshot.stats.comments}）`);
       this.log(`继续复刻完成：投稿 ${snapshot.stats.videos}、动态 ${snapshot.stats.dynamics}、评论 ${snapshot.stats.comments}，镜像 ${formatBytes(meta.sizeBytes)}`);
     } catch (error) {
       const aborted = this.cancelled || error?.name === 'AbortError';
