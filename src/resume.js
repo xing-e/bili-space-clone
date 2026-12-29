@@ -237,6 +237,8 @@ export class ResumeJob {
 
       const videos = snapshot.videos.slice();
       if (videoList) {
+        const uploadListBvids = videoList.list.map((item) => item.bvid).filter(Boolean);
+        snapshot.uploadBvids = [...new Set([...(snapshot.uploadBvids || []), ...uploadListBvids])];
         const total = videoList.list.length;
         for (let index = 0; index < total; index += 1) {
           this.checkAbort();
@@ -354,6 +356,13 @@ export class ResumeJob {
           snapshot.videos = videos;
           await this.writeLive(snapshot, assets);
           this.log(`投稿 ${index + 1}/${total} 已更新：${detail.title}（评论 ${countComments(comments)}）`);
+        }
+      }
+      if (videoList) {
+        const uploadSet = new Set(snapshot.uploadBvids || []);
+        for (const video of videos) {
+          if (uploadSet.has(video.bvid)) video.source = 'upload';
+          else if (!video.source) video.source = 'dynamic';
         }
       }
       snapshot.videos = videos;

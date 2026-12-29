@@ -149,6 +149,7 @@ export class CrawlJob {
         },
       });
       this.checkAbort();
+      this.uploadBvids = videoList.list.map((item) => item.bvid).filter(Boolean);
       this.log(`投稿列表：${videoList.list.length} 个${videoList.total ? `（主页显示 ${videoList.total}）` : ''}`);
 
       let dynamicFeed = { items: [], total: 0 };
@@ -447,6 +448,7 @@ export class CrawlJob {
       capturedAt,
       mid: this.mid,
       profile,
+      uploadBvids: this.uploadBvids || [],
       videos,
       dynamics,
       articles,

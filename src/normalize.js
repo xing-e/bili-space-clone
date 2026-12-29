@@ -320,6 +320,7 @@ export async function normalizeVideo({ listItem, detail, tags, pagesMedia, comme
     };
   });
   return {
+    source: listItem ? 'upload' : 'dynamic',
     aid: String(detail.aid || listItem?.aid || ''),
     bvid: detail.bvid || listItem?.bvid || '',
     title: detail.title || listItem?.title || '',

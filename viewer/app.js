@@ -17,6 +17,7 @@
     videoQuery: '',
     videoSort: 'newest',
     dynamicFilter: 'all',
+    videoFilter: 'all',
     focusVideoSearch: false,
     modal: null,
     lightbox: null,
@@ -350,32 +351,90 @@
     </div></main>`;
   }
 
+  function uploadBvidSet() {
+    const merged = new Set();
+    for (const bvid of S.uploadBvids || []) merged.add(bvid);
+    for (const video of S.videos || []) {
+      if (video.source === 'upload') merged.add(video.bvid);
+    }
+    if (merged.size) return merged;
+    const dynamicOnly = (S.videos || []).filter((video) => video.source === 'dynamic').map((video) => video.bvid);
+    if (dynamicOnly.length) {
+      const dynamicSet = new Set(dynamicOnly);
+      return new Set((S.videos || []).map((video) => video.bvid).filter((bvid) => !dynamicSet.has(bvid)));
+    }
+    return new Set((S.videos || []).map((video) => video.bvid));
+  }
+
   function dynamicGroup(item) {
-    if (item.type === 'DYNAMIC_TYPE_AV') return 'video';
+    if (item.type === 'DYNAMIC_TYPE_AV') {
+      const bvid = item.videoCard?.bvid || '';
+      return uploadBvidSet().has(bvid) ? 'video-upload' : 'video-dynamic';
+    }
     if (item.type === 'DYNAMIC_TYPE_FORWARD') return 'forward';
     if (item.type === 'DYNAMIC_TYPE_ARTICLE') return 'article';
     if (item.type === 'DYNAMIC_TYPE_LIVE_RCMD') return 'live';
-    if (item.images?.length || ['DYNAMIC_TYPE_DRAW', 'DYNAMIC_TYPE_OPUS', 'DYNAMIC_TYPE_WORD'].includes(item.type)) return 'image';
+    if (item.images?.length) return 'image';
+    if (['DYNAMIC_TYPE_DRAW', 'DYNAMIC_TYPE_OPUS', 'DYNAMIC_TYPE_WORD'].includes(item.type)) return 'text';
     return 'other';
   }
 
   function renderDynamicsPage() {
     const all = (S.dynamics || []).slice().sort((a, b) => (b.pubTs || 0) - (a.pubTs || 0));
+    const groupCounts = {};
+    for (const item of all) {
+      const group = dynamicGroup(item);
+      groupCounts[group] = (groupCounts[group] || 0) + 1;
+    }
+    const counts = {
+      all: all.length,
+      video: (groupCounts['video-upload'] || 0) + (groupCounts['video-dynamic'] || 0),
+      image: groupCounts.image || 0,
+      text: groupCounts.text || 0,
+      forward: groupCounts.forward || 0,
+      article: groupCounts.article || 0,
+      live: groupCounts.live || 0,
+      other: groupCounts.other || 0,
+    };
     const groups = [
       { id: 'all', label: '全部' },
       { id: 'video', label: '视频' },
       { id: 'image', label: '图文' },
+      { id: 'text', label: '文字' },
       { id: 'forward', label: '转发' },
       { id: 'article', label: '专栏' },
       { id: 'live', label: '直播' },
       { id: 'other', label: '其他' },
     ];
-    const counts = { all: all.length };
-    for (const item of all) counts[dynamicGroup(item)] = (counts[dynamicGroup(item)] || 0) + 1;
-    const list = state.dynamicFilter === 'all' ? all : all.filter((item) => dynamicGroup(item) === state.dynamicFilter);
+    let list = all;
+    if (state.dynamicFilter === 'video') {
+      list = all.filter((item) => {
+        const group = dynamicGroup(item);
+        if (group !== 'video-upload' && group !== 'video-dynamic') return false;
+        if (state.videoFilter === 'upload') return group === 'video-upload';
+        if (state.videoFilter === 'dynamic') return group === 'video-dynamic';
+        return true;
+      });
+    } else if (state.dynamicFilter !== 'all') {
+      list = all.filter((item) => dynamicGroup(item) === state.dynamicFilter);
+    }
     const chips = groups.filter((g) => g.id === 'all' || counts[g.id]).map((g) => `<button class="chip ${state.dynamicFilter === g.id ? 'active' : ''}" data-dynamic-filter="${g.id}">${g.label}${counts[g.id] ? ' ' + formatCount(counts[g.id]) : ''}</button>`).join('');
+    const videoSub = state.dynamicFilter === 'video'
+      ? `<div class="chips dynamic-subchips">
+          <button class="chip ${state.videoFilter === 'upload' ? 'active' : ''}" data-video-filter="upload">投稿 ${formatCount(groupCounts['video-upload'] || 0)}</button>
+          <button class="chip ${state.videoFilter === 'dynamic' ? 'active' : ''}" data-video-filter="dynamic">动态（视频） ${formatCount(groupCounts['video-dynamic'] || 0)}</button>
+        </div>`
+      : '';
+    const filterLabel = state.dynamicFilter === 'video' && state.videoFilter === 'upload'
+      ? '投稿视频'
+      : state.dynamicFilter === 'video' && state.videoFilter === 'dynamic'
+        ? '动态视频'
+        : '';
     return `<main class="page"><div class="container">
-      <div class="toolbar"><div class="toolbar-left"><h2 class="section-title" style="margin:0">动态</h2><span class="section-sub">共 ${all.length} 条</span></div><div class="chips">${chips}</div></div>
+      <div class="toolbar">
+        <div class="toolbar-left"><h2 class="section-title" style="margin:0">动态</h2><span class="section-sub">共 ${all.length} 条${filterLabel ? ' · 当前：' + filterLabel : ''}</span></div>
+        <div class="dynamic-filter-stack"><div class="chips">${chips}</div>${videoSub}</div>
+      </div>
       ${list.length ? `<div class="dynamic-feed">${list.map((item) => renderDynamicCard(item)).join('')}</div>` : emptyHTML('没有这一类动态', '切换上方筛选看看其他内容。')}
     </div></main>`;
   }
@@ -1000,6 +1059,7 @@
     if (!valid.includes(tab)) return;
     state.tab = tab;
     state.dynamicFilter = 'all';
+    state.videoFilter = 'all';
     if (state.modal) closeModal();
     if (state.lightbox) closeLightbox();
     renderApp();
@@ -1090,6 +1150,14 @@
     const filterButton = target.closest('[data-dynamic-filter]');
     if (filterButton) {
       state.dynamicFilter = filterButton.dataset.dynamicFilter || 'all';
+      state.videoFilter = 'all';
+      renderPage();
+      return;
+    }
+    const videoFilterButton = target.closest('[data-video-filter]');
+    if (videoFilterButton) {
+      const id = videoFilterButton.dataset.videoFilter || 'all';
+      state.videoFilter = state.videoFilter === id ? 'all' : id;
       renderPage();
       return;
     }
