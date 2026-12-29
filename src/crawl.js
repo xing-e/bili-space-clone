@@ -175,7 +175,7 @@ export class CrawlJob {
       this.liveSnapshot = {
         schema: 1,
         app: 'BiliSpace Clone',
-        appVersion: '1.0.8',
+        appVersion: '1.0.9',
         capturedAt: new Date().toISOString(),
         mid: this.mid,
         profile,
@@ -578,7 +578,7 @@ export class CrawlJob {
     const snapshot = {
       schema: 1,
       app: 'BiliSpace Clone',
-      appVersion: '1.0.8',
+      appVersion: '1.0.9',
       capturedAt,
       mid: this.mid,
       profile,

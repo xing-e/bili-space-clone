@@ -51,10 +51,10 @@
 
 ## 下载 Windows 一键启动版
 
-已发布 Windows 可执行版，无需安装 Node.js（v1.0.8 全量复刻也支持边抓边看，并保留画质标注、任务折叠、多任务并发、1080P 默认与最高画质）：
+已发布 Windows 可执行版，无需安装 Node.js（v1.0.9 修复任务日志滚动回顶，并保留全量复刻边抓边看、画质标注、任务折叠、多任务并发、1080P 默认与最高画质）：
 
-- 发布页：[v1.0.8](https://github.com/xing-e/bili-space-clone/releases/tag/v1.0.8)
-- 下载文件：`BiliSpaceClone-Windows-x64-v1.0.8.zip`（约 70 MB）
+- 发布页：[v1.0.9](https://github.com/xing-e/bili-space-clone/releases/tag/v1.0.9)
+- 下载文件：`BiliSpaceClone-Windows-x64-v1.0.9.zip`（约 70 MB）
 
 解压后双击 `BiliSpaceClone.exe`，程序会在后台启动本地服务并自动打开浏览器；右下角托盘图标可重新打开主页或退出。程序包内置 Node.js 运行时、全部依赖和 ffmpeg，**不包含任何账号 Cookie、登录会话、镜像数据或缓存**。详细说明见程序包内的 `使用说明.txt`。
 

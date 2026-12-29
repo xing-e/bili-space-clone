@@ -430,7 +430,22 @@
           <div class="job-group-list${state.finishedJobsOpen ? '' : ' hidden'}">${finishedJobs.map(renderJobCard).join('')}</div>
         </div>`
       : '';
+    const logScroll = new Map();
+    for (const card of list.querySelectorAll('.job-card')) {
+      const logs = card.querySelector('.job-logs');
+      if (!logs) continue;
+      logScroll.set(card.dataset.jobId, {
+        top: logs.scrollTop,
+        atBottom: logs.scrollHeight - logs.scrollTop - logs.clientHeight < 6,
+      });
+    }
     list.innerHTML = visibleHtml + finishedHtml;
+    for (const card of list.querySelectorAll('.job-card')) {
+      const logs = card.querySelector('.job-logs');
+      const saved = logScroll.get(card.dataset.jobId);
+      if (!logs || !saved) continue;
+      logs.scrollTop = saved.atBottom ? logs.scrollHeight : saved.top;
+    }
   }
 
   async function refreshJobs() {
