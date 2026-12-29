@@ -42,6 +42,7 @@ export class BiliClient {
     this.wbi = null;
     this.wbiAt = 0;
     this.lastRequestAt = 0;
+    this.cooldownUntil = 0;
     this.requestGapMs = Number(process.env.BILI_REQUEST_GAP_MS || 420);
   }
 
@@ -161,7 +162,7 @@ export class BiliClient {
 
   async waitTurn() {
     const now = Date.now();
-    const wait = Math.max(0, this.lastRequestAt + this.requestGapMs - now);
+    const wait = Math.max(this.cooldownUntil - now, this.lastRequestAt + this.requestGapMs - now, 0);
     if (wait > 0) await sleep(wait);
     this.lastRequestAt = Date.now();
   }
@@ -223,6 +224,7 @@ export class BiliClient {
       origin = 'https://www.bilibili.com',
       extraHeaders = {},
       retries = 3,
+      rateLimitBackoffMs = 15000,
       timeoutMs = 30000,
       cookie = true,
       signal,
@@ -257,9 +259,28 @@ export class BiliClient {
         }
         if (json.code === 0 || json.code === 12002) return json;
         lastJson = json;
-        if (!RETRY_CODES.has(json.code) || attempt === retries - 1) return json;
-        if (json.code === -352) await this.refreshBuvid();
-        await sleep(1200 * (attempt + 1));
+        if (!RETRY_CODES.has(json.code) || attempt === retries - 1) {
+          if (RETRY_CODES.has(json.code)) {
+            this.cooldownUntil = Math.max(this.cooldownUntil, Date.now() + 60000);
+          }
+          return json;
+        }
+        if (json.code === -352 || json.code === -412) {
+          await this.refreshBuvid().catch(() => {});
+          await this.ensureBiliTicket(true).catch(() => {});
+        }
+        if (json.code === -412) {
+          // 评论/列表接口的短时高频请求会触发 -412；指数退避并让后续请求一起冷却。
+          const delay = Math.min(180000, rateLimitBackoffMs * 2 ** attempt);
+          this.cooldownUntil = Math.max(this.cooldownUntil, Date.now() + delay);
+          await sleep(delay);
+        } else if (json.code === -509) {
+          const delay = Math.min(60000, 3000 * 2 ** attempt);
+          this.cooldownUntil = Math.max(this.cooldownUntil, Date.now() + delay);
+          await sleep(delay);
+        } else {
+          await sleep(1200 * (attempt + 1));
+        }
       } catch (error) {
         lastError = error;
         if (error?.name === 'AbortError') throw error;
@@ -430,7 +451,7 @@ export class BiliClient {
             web_location: 1315875,
             'x-bili-locale-json': JSON.stringify({ c_locale: { language: 'zh', script: 'Hans' }, always_translate: false }),
           },
-          { sign: true, referer: 'https://www.bilibili.com/', signal },
+          { sign: true, referer: 'https://www.bilibili.com/', signal, retries: 5, rateLimitBackoffMs: 20000 },
         );
         if (json.code === 12002) {
           result.disabled = true;
@@ -519,7 +540,7 @@ export class BiliClient {
       const json = await this.api(
         '/x/v2/reply/reply',
         { type, oid, root, pn, ps: 20, sort: 2 },
-        { referer: 'https://www.bilibili.com/', signal },
+        { referer: 'https://www.bilibili.com/', signal, retries: 5, rateLimitBackoffMs: 20000 },
       );
       if (json.code !== 0) break;
       const replies = json.data?.replies || [];
