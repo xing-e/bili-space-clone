@@ -15,3 +15,6 @@ viewer-home.png
 test-results/
 
 *.traineddata
+
+release/
+launcher.log

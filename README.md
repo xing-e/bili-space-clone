@@ -47,6 +47,17 @@
 - **边抓边看**：继续复刻期间镜像会边写边更新，进度面板提供“边抓边看”链接；打开后刷新页面即可看到最新抓取内容。
 - **本地互动**：关注、点赞、评论等按钮只修改本机浏览器内的状态，不会回写 B 站。
 
+## 下载 Windows 一键启动版
+
+已发布 Windows 可执行版，无需安装 Node.js：
+
+- 发布页：[v1.0.0](https://github.com/xing-e/bili-space-clone/releases/tag/v1.0.0)
+- 下载文件：`BiliSpaceClone-Windows-x64-v1.0.0.zip`（约 70 MB）
+
+解压后双击 `BiliSpaceClone.exe`，程序会在后台启动本地服务并自动打开浏览器；右下角托盘图标可重新打开主页或退出。程序包内置 Node.js 运行时、全部依赖和 ffmpeg，**不包含任何账号 Cookie、登录会话、镜像数据或缓存**。详细说明见程序包内的 `使用说明.txt`。
+
+> Windows SmartScreen 可能提示程序未签名，选择“更多信息 → 仍要运行”即可。源码和构建脚本都在本仓库中，也可以按下面的步骤用 npm 直接运行。
+
 ## 快速开始
 
 环境要求：Node.js 20+（推荐 24）、npm。Windows / Linux / macOS 均可。
