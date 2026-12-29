@@ -71,7 +71,7 @@ namespace BiliSpaceClone
         {
             this.noBrowser = noBrowser;
             tray = new NotifyIcon();
-            tray.Icon = SystemIcons.Application;
+            tray.Icon = LoadTrayIcon();
             tray.Text = "BiliSpace 复刻机";
             var menu = new ContextMenuStrip();
             menu.Items.Add("打开主页", null, delegate { OpenBrowser(); });
@@ -156,6 +156,23 @@ namespace BiliSpaceClone
             });
             waiter.IsBackground = true;
             waiter.Start();
+        }
+
+        static Icon LoadTrayIcon()
+        {
+            try
+            {
+                Icon icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+                if (icon != null) return icon;
+            }
+            catch { }
+            try
+            {
+                string iconPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "BiliSpaceClone.ico");
+                if (File.Exists(iconPath)) return new Icon(iconPath);
+            }
+            catch { }
+            return SystemIcons.Application;
         }
 
         static bool IsServerRunning()
