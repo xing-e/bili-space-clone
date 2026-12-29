@@ -319,28 +319,10 @@ export class ResumeJob {
                 media.error = `视频缓存失败：${error.message}`;
                 this.fail(`视频 ${detail.bvid} P${page.page || 1} 缓存失败：${error.message}`);
               }
-              const danmaku = await createDanmakuFile({
-                client: this.client,
-                bvid: detail.bvid,
-                cid,
-                buildDir: this.mirrorDir,
-                relativeBase,
-                log: (message, level) => this.log(message, level),
-              });
-              media.danmakuPath = danmaku.path;
-              media.danmakuCount = danmaku.count;
-              media.danmaku = danmaku.list;
             }
             pagesMedia.push(media);
           }
-          const comments = await this.resolveComments({
-            type: 1,
-            oid: String(detail.aid),
-            existing: existing?.comments,
-            existingCount: detail.stat?.reply,
-            ctx,
-            label: `视频 ${detail.bvid}`,
-          });
+          const comments = existing?.comments || emptyComments();
           const video = await normalizeVideo({
             listItem: item,
             detail,
@@ -355,7 +337,7 @@ export class ResumeJob {
           else videos.push(video);
           snapshot.videos = videos;
           await this.writeLive(snapshot, assets);
-          this.log(`投稿 ${index + 1}/${total} 已更新：${detail.title}（评论 ${countComments(comments)}）`);
+          this.log(`投稿 ${index + 1}/${total} 已更新：${detail.title}（已有评论 ${countComments(comments)}）`);
         }
       }
       if (videoList) {
@@ -410,24 +392,13 @@ export class ResumeJob {
           }
           if (!dynamic) continue;
           const existing = dynamics.find((entry) => entry.id === dynamic.id);
-          if (!dynamic.commentDisabled && dynamic.commentType && dynamic.commentOid) {
-            dynamic.comments = await this.resolveComments({
-              type: dynamic.commentType,
-              oid: dynamic.commentOid,
-              existing: existing?.comments,
-              existingCount: dynamic.commentCount,
-              ctx,
-              label: `动态 ${dynamic.id}`,
-            });
-          } else {
-            dynamic.comments = existing?.comments || emptyComments();
-          }
+          dynamic.comments = existing?.comments || emptyComments();
           const oldIndex = dynamics.findIndex((entry) => entry.id === dynamic.id);
           if (oldIndex >= 0) dynamics[oldIndex] = dynamic;
           else dynamics.push(dynamic);
           snapshot.dynamics = dynamics;
           await this.writeLive(snapshot, assets);
-          this.log(`动态 ${index + 1}/${total} 已更新：${dynamic.id}（评论 ${countComments(dynamic.comments)}）`);
+          this.log(`动态 ${index + 1}/${total} 已更新：${dynamic.id}（已有评论 ${countComments(dynamic.comments)}）`);
         }
       }
       snapshot.dynamics = dynamics;
@@ -518,28 +489,10 @@ export class ResumeJob {
               media.error = `视频缓存失败：${error.message}`;
               this.fail(`动态视频 ${detail.bvid} P${page.page || 1} 缓存失败：${error.message}`);
             }
-            const danmaku = await createDanmakuFile({
-              client: this.client,
-              bvid: detail.bvid,
-              cid,
-              buildDir: this.mirrorDir,
-              relativeBase,
-              log: (message, level) => this.log(message, level),
-            });
-            media.danmakuPath = danmaku.path;
-            media.danmakuCount = danmaku.count;
-            media.danmaku = danmaku.list;
           }
           pagesMedia.push(media);
         }
-        const comments = await this.resolveComments({
-          type: 1,
-          oid: String(detail.aid),
-          existing: undefined,
-          existingCount: detail.stat?.reply,
-          ctx,
-          label: `动态视频 ${detail.bvid}`,
-        });
+        const comments = emptyComments();
         const video = await normalizeVideo({
           listItem: null,
           detail,
@@ -566,14 +519,7 @@ export class ResumeJob {
           this.checkAbort();
           let detail = null;
           try { detail = await this.client.fetchArticleDetail(item.id, { signal: this.signal }); } catch {}
-          const comments = await this.resolveComments({
-            type: 12,
-            oid: String(item.id),
-            existing: undefined,
-            existingCount: item.stats?.reply,
-            ctx,
-            label: `专栏 ${item.id}`,
-          });
+          const comments = emptyComments();
           articles.push(await normalizeArticle({ listItem: item, detail, comments, assets }));
           snapshot.articles = articles;
           await this.writeLive(snapshot, assets);
@@ -593,6 +539,74 @@ export class ResumeJob {
         this.log(`合集列表读取失败，保留已有合集：${error.message}`, 'warn');
       }
       snapshot.collections = collections;
+
+      if (this.options.cacheVideos) {
+        const danmakuPages = [];
+        for (const video of videos) {
+          for (const page of video.pages || []) {
+            const media = page.media;
+            if (media && media.cached && !media.danmakuPath) danmakuPages.push({ video, page });
+          }
+        }
+        if (danmakuPages.length) {
+          this.setStage('danmaku', 91, `下载弹幕 0/${danmakuPages.length}`);
+          for (let index = 0; index < danmakuPages.length; index += 1) {
+            this.checkAbort();
+            const { video, page } = danmakuPages[index];
+            const media = page.media;
+            const cid = String(page.cid || media.cid);
+            const relativeBase = path.posix.join('media', video.bvid);
+            this.setStage('danmaku', 91 + ((index + 1) / danmakuPages.length) * 3, `下载弹幕 ${index + 1}/${danmakuPages.length}：${video.bvid} P${page.page || 1}`);
+            const danmaku = await createDanmakuFile({
+              client: this.client,
+              bvid: video.bvid,
+              cid,
+              buildDir: this.mirrorDir,
+              relativeBase,
+              log: (message, level) => this.log(message, level),
+            });
+            media.danmakuPath = danmaku.path;
+            media.danmakuCount = danmaku.count;
+            media.danmaku = danmaku.list;
+          }
+          await this.writeLive(snapshot, assets);
+          this.log(`弹幕补抓完成：${danmakuPages.length} 个分 P`);
+        }
+      }
+
+      this.setStage('comments', 94, '补抓缺失评论…');
+      if (this.options.commentMode === 'none') {
+        this.log('评论缓存已关闭，跳过评论补抓');
+      } else {
+        const commentTasks = [];
+        for (const video of videos) {
+          commentTasks.push({ item: video, type: 1, oid: String(video.commentOid || video.aid), count: video.commentCount, label: `视频 ${video.bvid}` });
+        }
+        for (const dynamic of dynamics) {
+          if (!dynamic.commentDisabled && dynamic.commentType && dynamic.commentOid) {
+            commentTasks.push({ item: dynamic, type: dynamic.commentType, oid: dynamic.commentOid, count: dynamic.commentCount, label: `动态 ${dynamic.id}` });
+          }
+        }
+        for (const article of articles) {
+          commentTasks.push({ item: article, type: article.commentType || 12, oid: String(article.commentOid || article.id), count: article.commentCount, label: `专栏 ${article.id}` });
+        }
+        for (let index = 0; index < commentTasks.length; index += 1) {
+          this.checkAbort();
+          const task = commentTasks[index];
+          this.setStage('comments', 94 + ((index + 1) / Math.max(1, commentTasks.length)) * 4, `补抓评论 ${index + 1}/${commentTasks.length}：${task.label}`);
+          task.item.comments = await this.resolveComments({
+            type: task.type,
+            oid: task.oid,
+            existing: task.item.comments,
+            existingCount: task.count,
+            ctx,
+            label: task.label,
+          });
+          if ((index + 1) % 10 === 0) await this.writeLive(snapshot, assets);
+        }
+        await this.writeLive(snapshot, assets);
+        this.log(`评论补抓完成：${this.state.counts.comments} 条`);
+      }
 
       if (snapshot.profile) {
         recomputeProfileStats(snapshot.profile, snapshot.videos, snapshot.dynamics, snapshot.articles);

@@ -266,22 +266,10 @@ export class CrawlJob {
               media.error = `视频缓存失败：${error.message}`;
               this.fail(`视频 ${detail.bvid} 第 ${page.page || 1} P 缓存失败：${error.message}`);
             }
-            const danmaku = await createDanmakuFile({
-              client: this.client,
-              bvid: detail.bvid,
-              cid,
-              buildDir: this.buildDir,
-              relativeBase,
-              log: (message, level) => this.log(message, level),
-            });
-            media.danmakuPath = danmaku.path;
-            media.danmakuCount = danmaku.count;
-            media.danmaku = danmaku.list;
-            if (danmaku.path) this.state.counts.danmaku += danmaku.count;
           }
           pagesMedia.push(media);
         }
-        const comments = await this.getComments(1, String(detail.aid), ctx, 'video');
+        const comments = emptyComments();
         const video = await normalizeVideo({
           listItem: item,
           detail,
@@ -328,11 +316,7 @@ export class CrawlJob {
             continue;
           }
           if (!dynamic) continue;
-          if (!dynamic.commentDisabled && dynamic.commentType && dynamic.commentOid) {
-            dynamic.comments = await this.getComments(dynamic.commentType, dynamic.commentOid, ctx, 'dynamic');
-          } else {
-            dynamic.comments = emptyComments();
-          }
+          dynamic.comments = emptyComments();
           dynamics.push(dynamic);
           this.state.counts.dynamics = dynamics.length;
         }
@@ -354,7 +338,7 @@ export class CrawlJob {
           } catch (error) {
             this.log(`专栏 ${item.id} 正文读取失败，仅保留摘要：${error.message}`, 'warn');
           }
-          const comments = await this.getComments(12, String(item.id), ctx, 'article');
+          const comments = emptyComments();
           const article = await normalizeArticle({ listItem: item, detail, comments, assets });
           articles.push(article);
           this.state.counts.articles = articles.length;
@@ -376,9 +360,68 @@ export class CrawlJob {
       this.state.counts.collections = collections.length;
       this.setStage('collections', 86, `合集处理完成：${collections.length} 个`);
 
+      if (this.options.cacheVideos) {
+        const danmakuPages = [];
+        for (const video of videos) {
+          for (const page of video.pages || []) {
+            if (page.media) danmakuPages.push({ video, page });
+          }
+        }
+        if (danmakuPages.length) {
+          this.setStage('danmaku', 86, `下载弹幕 0/${danmakuPages.length}`);
+          for (let index = 0; index < danmakuPages.length; index += 1) {
+            this.checkAbort();
+            const { video, page } = danmakuPages[index];
+            const media = page.media;
+            const cid = String(page.cid || media.cid);
+            const relativeBase = path.posix.join('media', video.bvid);
+            this.setStage('danmaku', 86 + ((index + 1) / danmakuPages.length) * 4, `下载弹幕 ${index + 1}/${danmakuPages.length}：${video.bvid} P${page.page || 1}`);
+            const danmaku = await createDanmakuFile({
+              client: this.client,
+              bvid: video.bvid,
+              cid,
+              buildDir: this.buildDir,
+              relativeBase,
+              log: (message, level) => this.log(message, level),
+            });
+            media.danmakuPath = danmaku.path;
+            media.danmakuCount = danmaku.count;
+            media.danmaku = danmaku.list;
+            if (danmaku.path) this.state.counts.danmaku += danmaku.count;
+          }
+          this.log(`弹幕下载完成：${this.state.counts.danmaku} 条`);
+        }
+      }
+
+      this.setStage('comments', this.options.cacheVideos ? 90 : 86, '抓取评论…');
+      if (this.options.commentMode === 'none') {
+        this.log('评论缓存已关闭，跳过评论抓取');
+      } else {
+        const commentTasks = [];
+        for (const video of videos) {
+          commentTasks.push({ kind: 'video', item: video, type: 1, oid: String(video.commentOid || video.aid), label: `视频 ${video.bvid}` });
+        }
+        for (const dynamic of dynamics) {
+          if (!dynamic.commentDisabled && dynamic.commentType && dynamic.commentOid) {
+            commentTasks.push({ kind: 'dynamic', item: dynamic, type: dynamic.commentType, oid: dynamic.commentOid, label: `动态 ${dynamic.id}` });
+          }
+        }
+        for (const article of articles) {
+          commentTasks.push({ kind: 'article', item: article, type: article.commentType || 12, oid: String(article.commentOid || article.id), label: `专栏 ${article.id}` });
+        }
+        const base = this.options.cacheVideos ? 90 : 86;
+        for (let index = 0; index < commentTasks.length; index += 1) {
+          this.checkAbort();
+          const task = commentTasks[index];
+          this.setStage('comments', base + ((index + 1) / Math.max(1, commentTasks.length)) * 8, `抓取评论 ${index + 1}/${commentTasks.length}：${task.label}`);
+          task.item.comments = await this.getComments(task.type, task.oid, ctx, task.kind);
+        }
+        this.log(`评论抓取完成：${this.state.counts.comments} 条`);
+      }
+
       this.checkAbort();
       recomputeProfileStats(profile, videos, dynamics, articles);
-      this.setStage('build', 88, '生成离线镜像与交互页面…');
+      this.setStage('build', 98, '生成离线镜像与交互页面…');
       const meta = await this.buildSite({ profile, videos, dynamics, articles, collections, assets });
       this.state.result = { mid: this.mid, path: `/mirror/${this.mid}/`, meta };
       this.state.counts = {
@@ -425,7 +468,7 @@ export class CrawlJob {
   }
 
   async buildSite({ profile, videos, dynamics, articles, collections, assets }) {
-    this.setStage('build', 90, '写入离线数据…');
+    this.setStage('build', 99, '写入离线数据…');
     await fs.cp(VIEWER_DIR, this.buildDir, { recursive: true });
     const capturedAt = new Date().toISOString();
     const durationMs = Date.now() - this.state.startedAt;
@@ -520,7 +563,7 @@ export class CrawlJob {
       'utf8',
     );
 
-    this.setStage('build', 95, '替换旧镜像…');
+    this.setStage('build', 99, '替换旧镜像…');
     await fs.mkdir(MIRRORS_DIR, { recursive: true });
     const target = path.join(MIRRORS_DIR, this.mid);
     let backup = null;
