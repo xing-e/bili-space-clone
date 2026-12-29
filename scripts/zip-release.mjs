@@ -3,7 +3,8 @@ import path from 'node:path';
 import archiver from 'archiver';
 
 const source = path.resolve('release/BiliSpaceClone-Windows-x64');
-const out = path.resolve('release/BiliSpaceClone-Windows-x64-v1.0.0.zip');
+const version = JSON.parse(fs.readFileSync('package.json', 'utf8')).version;
+const out = path.resolve(`release/BiliSpaceClone-Windows-x64-v${version}.zip`);
 if (!fs.existsSync(source)) throw new Error('staging folder missing');
 const output = fs.createWriteStream(out);
 const archive = archiver('zip', { zlib: { level: 6 } });
