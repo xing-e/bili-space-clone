@@ -1,0 +1,17 @@
+node_modules/
+data/
+.npm-cache/
+.npmrc
+.env
+.env.*
+*.log
+*.cookie
+*.json.bak
+probe*.mjs
+feed2.json
+.chrome-*/
+shot-*.png
+viewer-home.png
+test-results/
+
+*.traineddata

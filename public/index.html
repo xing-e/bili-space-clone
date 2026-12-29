@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>BiliSpace 复刻机 · 把 B 站主页搬进硬盘</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23fb7299'/%3E%3Ctext x='32' y='44' text-anchor='middle' font-family='Arial' font-weight='900' font-size='38' fill='white'%3Eb%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="aurora aurora-a"></div>
+  <div class="aurora aurora-b"></div>
+  <header class="site-header">
+    <a class="brand" href="/">
+      <span class="brand-mark">b</span>
+      <span class="brand-text">BiliSpace 复刻机<small>BILIBILI SPACE ARCHIVE</small></span>
+    </a>
+    <div class="header-right">
+      <span id="ffmpeg-pill" class="pill pill-soft">检测 ffmpeg…</span>
+      <span id="login-pill" class="pill pill-pink">未登录</span>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section class="hero">
+      <div class="hero-copy">
+        <span class="eyebrow">LOCAL-FIRST · OFFLINE-FIRST</span>
+        <h1>把一个 B 站主页，<br><em>完整搬进硬盘。</em></h1>
+        <p class="hero-lead">扫码登录后输入 UID，抓取资料、投稿、动态、专栏、评论、弹幕和图片，生成一个双击就能离线浏览的交互式空间镜像。</p>
+        <div class="feature-chips">
+          <span>扫码登录</span><span>UID 抓取</span><span>评论与回复</span><span>弹幕播放</span><span>首帧截图</span><span>纯本地离线</span>
+        </div>
+        <div class="hero-note"><span class="dot"></span>视频缓存可选：缓存则离线可播，不缓存则保留首帧截图，仍可点击查看详情。</div>
+      </div>
+      <div class="hero-visual" aria-hidden="true">
+        <div class="mock-window">
+          <div class="mock-bar"><i></i><i></i><i></i><span>space.bilibili.com / offline</span></div>
+          <div class="mock-banner"></div>
+          <div class="mock-profile">
+            <div class="mock-avatar"></div>
+            <div class="mock-lines"><b></b><span></span><span></span></div>
+            <div class="mock-follow">已关注</div>
+          </div>
+          <div class="mock-tabs"><b>主页</b><span>投稿</span><span>动态</span><span>专栏</span></div>
+          <div class="mock-grid">
+            <div class="mock-video"><div></div><b></b><span></span></div>
+            <div class="mock-video"><div></div><b></b><span></span></div>
+            <div class="mock-video"><div></div><b></b><span></span></div>
+            <div class="mock-video"><div></div><b></b><span></span></div>
+          </div>
+          <div class="mock-sticker">离线镜像已生成</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="workspace">
+      <article class="card login-card" id="login-card">
+        <div class="card-kicker">STEP 01</div>
+        <h2>登录 B 站账号</h2>
+        <p class="card-desc">使用 B 站 App 扫码登录。Cookie 只保存在本机 <code>data/session.json</code>，不会上传到任何第三方服务。</p>
+        <div id="login-body"></div>
+      </article>
+
+      <article class="card crawl-card" id="crawl-card">
+        <div class="card-kicker">STEP 02</div>
+        <h2>选择要复刻的主页</h2>
+        <p class="card-desc">输入目标 UID，程序会按公开接口抓取其主页内容。UID 可以在主页地址 <code>space.bilibili.com/&lt;UID&gt;</code> 中找到。</p>
+        <div class="field">
+          <label for="uid-input">目标 UID</label>
+          <div class="uid-row">
+            <span class="uid-prefix">space.bilibili.com/</span>
+            <input id="uid-input" class="input" inputmode="numeric" autocomplete="off" placeholder="3546834857363876" value="3546834857363876">
+            <button class="btn btn-ghost btn-sm" type="button" data-action="use-example">示例</button>
+          </div>
+        </div>
+        <div class="option-grid">
+          <label class="switch-row">
+            <span><b>缓存视频</b><small>下载视频和弹幕，离线可播放</small></span>
+            <input id="opt-cache-videos" type="checkbox" checked>
+            <i class="switch"></i>
+          </label>
+          <label class="field-inline"><span>视频画质</span>
+            <select id="opt-quality" class="select">
+              <option value="32">480P</option>
+              <option value="64" selected>720P</option>
+              <option value="80">1080P</option>
+            </select>
+          </label>
+        </div>
+        <div class="option-grid">
+          <label class="field-inline"><span>评论缓存</span>
+            <select id="opt-comment-mode" class="select">
+              <option value="all" selected>全部评论</option>
+              <option value="hot">仅热门评论</option>
+              <option value="none">不缓存评论</option>
+            </select>
+          </label>
+          <label class="field-inline"><span>评论上限 / 条内容</span>
+            <input id="opt-comment-limit" class="input" type="number" min="0" max="100000" step="100" value="2000" title="0 表示不限制">
+          </label>
+        </div>
+        <div class="check-row">
+          <label><input id="opt-dynamics" type="checkbox" checked><span>动态</span></label>
+          <label><input id="opt-articles" type="checkbox" checked><span>专栏</span></label>
+          <label><input id="opt-collections" type="checkbox" checked><span>合集 / 列表</span></label>
+        </div>
+        <details class="advanced">
+          <summary>高级选项</summary>
+          <div class="option-grid" style="margin-top:10px">
+            <label class="field-inline"><span>最多投稿数（0 = 全部）</span><input id="opt-max-videos" class="input" type="number" min="0" value="0"></label>
+            <label class="field-inline"><span>最多动态数（0 = 全部）</span><input id="opt-max-dynamics" class="input" type="number" min="0" value="0"></label>
+          </div>
+          <p class="hint">评论上限设为 0 表示全量抓取，热门账号可能需要较长时间；抓取过程会遵守请求间隔并自动重试。</p>
+        </details>
+        <div id="crawl-hint" class="hint"></div>
+        <button id="start-crawl" class="btn btn-primary btn-lg" type="button" data-action="start-crawl">开始复刻</button>
+        <p class="legal-note">仅用于个人学习、备份与离线阅读。请遵守 B 站用户协议与内容版权，不要二次分发他人作品。</p>
+      </article>
+    </section>
+
+    <section id="progress-panel" class="card progress-panel hidden">
+      <div class="progress-head">
+        <div>
+          <div class="card-kicker">LIVE JOB</div>
+          <h2 id="progress-title">正在复刻</h2>
+        </div>
+        <div class="progress-actions">
+          <span id="progress-status" class="pill">准备中</span>
+          <button id="cancel-job" class="btn btn-sm btn-danger" type="button" data-action="cancel-job">取消任务</button>
+        </div>
+      </div>
+      <div class="progress-stage"><span id="progress-message">等待开始…</span><b id="progress-percent">0%</b></div>
+      <div class="progress-track"><div id="progress-bar" class="progress-bar" style="width:0%"></div></div>
+      <div id="progress-counts" class="count-grid"></div>
+      <div id="progress-logs" class="job-logs"></div>
+      <div id="progress-result" class="progress-result hidden"></div>
+    </section>
+
+    <section class="library">
+      <div class="library-head">
+        <div>
+          <span class="eyebrow">OFFLINE LIBRARY</span>
+          <h2>已保存的镜像</h2>
+        </div>
+        <span id="library-count" class="pill pill-soft">0 个</span>
+      </div>
+      <div id="snapshot-grid" class="snapshot-grid"></div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <span>BiliSpace 复刻机 · 本地运行，数据只留在本机</span>
+    <span>登录状态仅用于抓取你本来就能访问的公开内容</span>
+  </footer>
+  <div id="toast-root" class="toast-wrap"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,212 @@
+# BiliSpace 复刻机
+
+把一个 B 站个人主页抓取成一个**可离线浏览、可点击交互的本地镜像**。
+
+扫码登录 B 站账号 → 输入目标 UID → 选择是否缓存视频 → 程序抓取资料、投稿、动态、专栏、合集、评论、弹幕和图片 → 生成一个双击 `index.html` 就能打开的空间镜像。
+
+> 仅用于个人学习、备份与离线阅读。请遵守 B 站用户协议与内容版权，不要二次分发他人作品。
+
+## 预览
+
+控制台：扫码登录、UID 输入、缓存选项、实时进度与已保存镜像。
+
+![控制台](docs/screenshot-landing.png)
+
+离线镜像主页：资料、投稿、动态、专栏与合集。
+
+![离线镜像主页](docs/screenshot-home.png)
+
+视频播放页：已缓存视频 + 弹幕。
+
+![视频播放页](docs/screenshot-player.png)
+
+动态详情与评论区：
+
+![动态详情](docs/screenshot-dynamic-modal.png)
+
+## 功能
+
+- **扫码登录**：使用 B 站 App 扫描二维码登录，Cookie 只保存在本机 `data/session.json`。
+- **UID 抓取**：输入 `space.bilibili.com/<UID>` 中的 UID，抓取该账号公开的主页内容。
+- **主页复刻**：头图、头像、昵称、签名、等级、大会员、认证、关注/粉丝/获赞/播放数据、标签、直播间卡片、公告。
+- **投稿**：全部投稿列表、标题、封面、简介、时长、播放/弹幕/点赞/投币/收藏/分享数据、标签、分 P 信息。
+- **动态**：图文、视频动态、转发、专栏动态、直播动态、话题、置顶、原动态卡片。
+- **评论**：视频/动态/专栏评论区，包含置顶评论、子评论、表情图片、评论图片、点赞数。
+- **专栏**：专栏列表、封面、摘要、正文段落与图片（正文来自页面 SSR，失败时保留摘要）。
+- **合集/视频列表**：公开的合集与系列列表及其中的稿件。
+- **视频缓存（可选）**：
+  - 缓存：下载视频与弹幕，离线可播放；有 ffmpeg 时使用 DASH 合并（支持更高画质），否则回退到渐进式 MP4。
+  - 不缓存：仍然可以点击视频，播放页只显示**该视频第一帧的截图**，不可播放。
+- **离线交互**：标签页、搜索、排序、动态筛选、图片灯箱、视频分 P、评论展开、弹幕开关、关注/点赞/评论表单。
+- **纯静态离线镜像**：所有图片、视频、弹幕、评论和页面脚本都在镜像目录内，直接打开 `index.html` 即可，不依赖服务器和网络。
+- **ZIP 下载**：在主页的“已保存的镜像”里可把整个离线镜像打包下载。
+- **本地互动**：关注、点赞、评论等按钮只修改本机浏览器内的状态，不会回写 B 站。
+
+## 快速开始
+
+环境要求：Node.js 20+（推荐 24）、npm。Windows / Linux / macOS 均可。
+
+```bash
+npm install
+npm start
+```
+
+打开 <http://127.0.0.1:43110>。
+
+1. 使用 B 站 App 扫码登录。
+2. 输入目标 UID，例如 `3546834857363876`。
+3. 按需选择：
+   - 是否缓存视频；
+   - 视频画质（480P / 720P / 1080P，实际以视频可用清晰度为准）；
+   - 评论缓存方式与每条内容的评论上限（`0` 表示不限）；
+   - 是否包含动态、专栏、合集。
+4. 点击“开始复刻”，等待进度完成。
+5. 点击“打开离线镜像”，或直接打开 `data/mirrors/<UID>/index.html`。
+
+> 首次运行需要联网安装依赖。运行时的抓取需要联网；生成镜像后浏览不需要联网。
+
+### 关于 ffmpeg
+
+`@ffmpeg-installer/ffmpeg` 会随 npm 依赖提供当前平台的 ffmpeg 二进制。
+
+- 可用时：视频使用 DASH 视频流 + 音频流下载后用 ffmpeg 合并为 MP4，画质通常更高。
+- 不可用时：自动回退到渐进式 MP4（通常最高 720P），功能不受影响。
+- 首帧截图不依赖 ffmpeg，使用 B 站 videoshot 雪碧图 + sharp 裁剪，速度很快。
+
+### 游客模式
+
+登录卡片底部有“以游客身份继续”。游客模式只抓取公开内容，B 站接口对未登录请求的风控更严格，可能返回空列表或 `-352`。**完整抓取建议登录。**
+
+## 离线镜像
+
+每个镜像位于 `data/mirrors/<UID>/`：
+
+```text
+data/mirrors/<UID>/
+├─ index.html          # 离线入口
+├─ data.js             # window.__SNAPSHOT__，包含全部结构化数据
+├─ snapshot.json       # 同一份数据的 JSON 版本
+├─ meta.json           # 主页列表用的摘要
+├─ README.txt          # 镜像内说明
+├─ styles.css
+├─ app.js
+├─ assets/             # 头像、封面、动态图片、评论头像、表情等
+└─ media/
+   └─ BVxxxx/
+      ├─ <cid>-video.mp4      # 仅缓存视频时存在
+      ├─ <cid>-frame.jpg      # 首帧截图（始终存在，失败时回退封面）
+      └─ <cid>-danmaku.json   # 仅缓存视频时存在
+```
+
+直接双击 `index.html` 即可浏览。浏览器的 `localStorage` 在 `file://` 下可能被部分浏览器限制，此时本地互动只在当前页面会话内有效。
+
+### 视频播放页
+
+- **已缓存**：显示 `<video>` 播放器、离线画质标签、弹幕开关；弹幕按视频时间轴滚动。
+- **未缓存**：显示首帧截图和“未缓存视频 · 仅保留该视频第一帧截图，无法播放”的遮罩；视频仍然可以从投稿列表点击进入详情。
+- **分 P**：顶部出现分 P 标签，切换后切换对应的首帧/视频/弹幕。
+- **评论**：视频详情底部显示缓存评论；可以发表“仅本机可见”的本地评论。
+
+## 抓取范围与限制
+
+- 只抓取**当前登录账号本来就能看到的公开内容**；私密、仅粉丝可见、充电专属、付费内容不会绕过权限。
+- 动态列表接口在未登录/风控边缘会间歇性返回空列表。程序会重试同一分页；如果多次仍为空，会在日志里提示。
+- 评论默认全量抓取（`评论上限 = 0`）。热门账号可能有数万条评论，耗时较长；可以设置上限或选择“仅热门评论”。
+- 转发动态中的原动态、转发视频、他人投稿只保存卡片信息，不会缓存对方的视频文件。
+- 合集/系列只抓取公开列表；私密收藏夹不会抓取。
+- 直播只保存主页上的直播间卡片快照，不录制直播。
+- 专栏正文优先从 `www.bilibili.com/read/cv<id>` 的 SSR 页面提取；如果页面结构变化，会保留摘要。
+- B 站接口可能随时调整；如果某个阶段失败，任务日志会显示原因，其余内容仍会尽量生成。
+- 所有离线互动只写入本机浏览器，不会对 B 站产生任何写操作。
+
+## 配置
+
+| 环境变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `PORT` | `43110` | 本地服务端口 |
+| `HOST` | `127.0.0.1` | 监听地址；默认只允许本机访问 |
+| `BILI_REQUEST_GAP_MS` | `420` | 两次 B 站 API 请求之间的最小间隔，风控严格时可调大（如 `800`） |
+
+示例：
+
+```bash
+BILI_REQUEST_GAP_MS=800 npm start
+```
+
+## 项目结构
+
+```text
+server.js                 Express 本地服务、登录、任务、镜像列表、ZIP
+src/
+  bili.js                 B 站 API 客户端：Cookie、buvid、bili_ticket、WBI、重试
+  crawl.js                抓取任务编排、评论缓存、进度、构建离线镜像
+  normalize.js            资料/视频/动态/评论/专栏/合集归一化
+  media.js                视频/弹幕/首帧缓存（DASH + 渐进式回退）
+  assets.js               图片资源本地化（按 URL 哈希去重）
+  util.js                 通用工具
+public/                   登录与抓取控制台
+viewer/                   离线镜像的静态查看器（被复制进每个镜像）
+scripts/                  开发用冒烟脚本与动态补充工具
+test/                     单元测试
+```
+
+## 常用命令
+
+```bash
+npm start                 # 启动本地服务
+npm test                  # 运行单元测试
+npm run dev               # node --watch 启动（开发）
+node scripts/merge-dynamics.mjs <UID> [cookieFile]
+                          # 为已有镜像补充动态（不重新下载视频）
+```
+
+`merge-dynamics.mjs` 和 `fill-missing-comments.mjs` 默认读取 `data/browser-cookies.json`。如果只想刷新动态，可以在服务运行时使用，但要注意 B 站风控和请求间隔。
+
+生成该文件（游客 Cookie 引导）：
+
+```bash
+node scripts/save-browser-cookies.mjs <UID>
+```
+
+它会用本机 Chrome 打开一次空间页，保存 `buvid3/buvid4/buvid_fp/bili_ticket` 等游客 Cookie。Linux/macOS 请用 `CHROME_PATH` 指向 Chrome 可执行文件。
+
+## 开发说明
+
+- 所有 B 站请求由 `src/bili.js` 统一处理：自动补 `buvid3/buvid4/b_nut`、生成 `bili_ticket`、WBI 签名、`-352/-412/-509` 重试。
+- 抓取时图片下载有 8 并发限制，并写入本地 `assets/`；同一 URL 只下载一次。
+- 视频下载优先 DASH（ffmpeg 可用时），失败自动回退渐进式 MP4。
+- 动态列表空页重试逻辑：同一 `offset` 最多重试 12 次，以应对 B 站动态接口的间歇性空列表。
+- 离线查看器没有构建步骤，直接使用浏览器原生 ES5+ 语法，`data.js` 通过 `<script>` 注入数据，避免 `file://` 下的 fetch/CORS 问题。
+- 本地互动状态保存在 `localStorage` 的 `bili-space-clone:<UID>` 键下。
+
+## 测试
+
+```bash
+npm test
+```
+
+覆盖 WBI 签名（与官方文档示例对照）、弹幕 XML 解析、评论归一化、专栏 SSR 正文提取、URL/时间/字节工具函数。
+
+浏览器冒烟脚本位于 `scripts/`，需要本机 Chrome 和已启动的服务。例如：
+
+```bash
+node scripts/smoke-viewer.mjs       # 标签页、动态详情、视频详情
+node scripts/smoke-player.mjs       # 视频播放与本地评论
+node scripts/smoke-danmaku.mjs      # 弹幕时间轴与开关
+node scripts/smoke-interactions.mjs # 关注、搜索、筛选、灯箱、评论点赞
+node scripts/smoke-offline.mjs      # 直接用 file:// 打开离线镜像
+node scripts/smoke-responsive.mjs   # 移动端布局
+node scripts/smoke-progress.mjs     # 抓取进度 UI（使用 mock 任务）
+```
+
+（脚本里的 UID、端口和 Chrome 路径可按需修改。）
+
+## 致谢与参考
+
+- B 站接口字段和签名算法参考社区项目 [bilibili-API-collect](https://github.com/bilibili-plugins/bilibili-api-collect)。
+- 视频/弹幕下载思路参考 [yutto](https://github.com/yutto-dev/yutto)、[BBDown](https://github.com/nilaoda/BBDown) 等开源工具。
+- 本项目不包含任何上述项目的代码；仅参考公开接口与协议。
+
+## License
+
+MIT

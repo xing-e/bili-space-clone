@@ -1,0 +1,391 @@
+import express from 'express';
+import QRCode from 'qrcode';
+import archiver from 'archiver';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { BUILDS_DIR, DATA_DIR, HOST, MIRRORS_DIR, PORT, PUBLIC_DIR, UA } from './src/config.js';
+import { BiliClient } from './src/bili.js';
+import { CrawlJob } from './src/crawl.js';
+import { detectFfmpeg } from './src/media.js';
+import { ensureDir, readJson, sleep } from './src/util.js';
+
+const app = express();
+const jobs = new Map();
+let activeJobId = null;
+const qrSessions = new Map();
+let authCheckedAt = 0;
+
+app.disable('x-powered-by');
+app.use(express.json({ limit: '1mb' }));
+app.use(express.static(PUBLIC_DIR));
+app.use('/mirror', express.static(MIRRORS_DIR, { index: 'index.html', extensions: ['html'] }));
+
+await ensureDir(DATA_DIR);
+await ensureDir(MIRRORS_DIR);
+await ensureDir(BUILDS_DIR);
+
+const client = await BiliClient.load();
+try {
+  await client.refreshUser();
+} catch (error) {
+  console.warn('启动时校验登录状态失败：', error.message);
+}
+
+function parseSetCookies(headers) {
+  const cookies = {};
+  const list = typeof headers.getSetCookie === 'function' ? headers.getSetCookie() : [];
+  for (const line of list || []) {
+    const first = String(line).split(';', 1)[0];
+    const idx = first.indexOf('=');
+    if (idx <= 0) continue;
+    const name = first.slice(0, idx).trim();
+    const value = first.slice(idx + 1).trim();
+    if (name) cookies[name] = value;
+  }
+  return cookies;
+}
+
+function cookiesFromLoginUrl(url) {
+  const cookies = {};
+  if (!url) return cookies;
+  try {
+    const parsed = new URL(url);
+    for (const name of ['SESSDATA', 'bili_jct', 'DedeUserID', 'DedeUserID__ckMd5', 'sid']) {
+      const value = parsed.searchParams.get(name);
+      if (value) cookies[name] = value;
+    }
+  } catch {
+    // ignore
+  }
+  return cookies;
+}
+
+async function checkAuth(force = false) {
+  if (!force && Date.now() - authCheckedAt < 20000) return client.user;
+  authCheckedAt = Date.now();
+  try {
+    await client.refreshUser();
+  } catch (error) {
+    console.warn('校验登录状态失败：', error.message);
+  }
+  return client.user;
+}
+
+async function listSnapshots() {
+  const entries = await fs.readdir(MIRRORS_DIR, { withFileTypes: true }).catch(() => []);
+  const out = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const meta = await readJson(path.join(MIRRORS_DIR, entry.name, 'meta.json'), null);
+    if (!meta) continue;
+    out.push({ ...meta, mirrorPath: `/mirror/${entry.name}/` });
+  }
+  out.sort((a, b) => String(b.capturedAt).localeCompare(String(a.capturedAt)));
+  return out;
+}
+
+function summarizeJob(job) {
+  return {
+    id: job.id,
+    mid: job.mid,
+    status: job.state.status,
+    stage: job.state.stage,
+    message: job.state.message,
+    progress: job.state.progress,
+    counts: job.state.counts,
+    startedAt: job.state.startedAt,
+    updatedAt: job.state.updatedAt,
+    finishedAt: job.state.finishedAt,
+    error: job.state.error,
+    result: job.state.result,
+  };
+}
+
+function cleanOptions(body = {}) {
+  const quality = [32, 64, 80].includes(Number(body.quality)) ? Number(body.quality) : 64;
+  const commentMode = ['all', 'hot', 'none'].includes(body.commentMode) ? body.commentMode : 'all';
+  let commentLimit = Number(body.commentLimit);
+  if (!Number.isFinite(commentLimit) || commentLimit < 0) commentLimit = 2000;
+  commentLimit = Math.min(100000, Math.floor(commentLimit));
+  if (commentMode === 'hot') commentLimit = Math.min(100, commentLimit || 100);
+  const maxVideos = Math.max(0, Math.min(10000, Math.floor(Number(body.maxVideos) || 0)));
+  const maxDynamics = Math.max(0, Math.min(10000, Math.floor(Number(body.maxDynamics) || 0)));
+  return {
+    cacheVideos: body.cacheVideos !== false,
+    quality,
+    commentMode,
+    commentLimit,
+    fullReplies: body.fullReplies !== false,
+    includeDynamics: body.includeDynamics !== false,
+    includeArticles: body.includeArticles !== false,
+    includeCollections: body.includeCollections !== false,
+    maxVideos,
+    maxDynamics,
+  };
+}
+
+function safeMid(mid) {
+  return /^\d{1,20}$/.test(String(mid || ''));
+}
+
+app.get('/api/health', (req, res) => {
+  res.json({ ok: true, time: new Date().toISOString(), ffmpeg: detectFfmpeg() });
+});
+
+app.get('/api/meta', async (req, res) => {
+  try {
+    const user = await checkAuth();
+    const activeJob = activeJobId ? jobs.get(activeJobId) : null;
+    const snapshots = await listSnapshots();
+    const recentJobs = [...jobs.values()]
+      .sort((a, b) => b.state.startedAt - a.state.startedAt)
+      .slice(0, 8)
+      .map(summarizeJob);
+    res.json({
+      loggedIn: Boolean(user),
+      user: user || null,
+      guestAvailable: true,
+      ffmpeg: detectFfmpeg(),
+      activeJob: activeJob ? activeJob.snapshot() : null,
+      jobs: recentJobs,
+      snapshots,
+      version: '1.0.0',
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get('/api/auth/qr', async (req, res) => {
+  try {
+    const response = await fetch(
+      'https://passport.bilibili.com/x/passport-login/web/qrcode/generate?source=main-fe-header',
+      { headers: { 'User-Agent': UA, Referer: 'https://www.bilibili.com/' } },
+    );
+    const json = await response.json();
+    if (json.code !== 0 || !json.data?.qrcode_key) {
+      return res.status(502).json({ error: json.message || '无法生成登录二维码' });
+    }
+    const { qrcode_key: key, url } = json.data;
+    const qrDataUrl = await QRCode.toDataURL(url, {
+      errorCorrectionLevel: 'M',
+      margin: 1,
+      width: 300,
+      color: { dark: '#18191c', light: '#ffffff' },
+    });
+    qrSessions.set(key, { key, url, createdAt: Date.now(), expiresAt: Date.now() + 180000 });
+    if (qrSessions.size > 20) {
+      const oldest = [...qrSessions.values()].sort((a, b) => a.createdAt - b.createdAt).slice(0, qrSessions.size - 20);
+      for (const item of oldest) qrSessions.delete(item.key);
+    }
+    res.json({ key, url, qrDataUrl, expiresIn: 180 });
+  } catch (error) {
+    res.status(502).json({ error: `生成二维码失败：${error.message}` });
+  }
+});
+
+app.get('/api/auth/qr/poll', async (req, res) => {
+  const key = String(req.query.key || '');
+  const session = qrSessions.get(key);
+  if (!session) return res.status(404).json({ status: 'expired', message: '二维码已失效，请刷新' });
+  if (Date.now() > session.expiresAt) {
+    qrSessions.delete(key);
+    return res.json({ status: 'expired', message: '二维码已过期，请刷新' });
+  }
+  try {
+    const response = await client.rawFetch(
+      `https://passport.bilibili.com/x/passport-login/web/qrcode/poll?qrcode_key=${encodeURIComponent(key)}&source=main-fe-header`,
+      { headers: { Referer: 'https://www.bilibili.com/' }, cookie: false, timeoutMs: 20000 },
+    );
+    const setCookies = parseSetCookies(response.headers);
+    const json = await response.json();
+    const data = json.data || {};
+    const code = Number(data.code);
+    if (code === 0) {
+      const fromUrl = cookiesFromLoginUrl(data.url);
+      const merged = { ...fromUrl, ...setCookies };
+      if (!merged.SESSDATA) {
+        return res.status(502).json({ status: 'error', message: '登录成功但未收到 SESSDATA，请重试' });
+      }
+      Object.assign(client.cookies, merged);
+      await client.ensureBuvid().catch(() => {});
+      let user = await client.refreshUser();
+      for (let attempt = 0; !user && attempt < 4; attempt += 1) {
+        await sleep(1200);
+        user = await client.refreshUser();
+      }
+      if (!user && client.cookies.SESSDATA) {
+        // nav 接口偶尔会被风控，但二维码登录本身已经成功；先保留一个最小用户信息，
+        // 后续 /api/meta 会继续尝试刷新为完整资料。
+        user = {
+          mid: String(client.cookies.DedeUserID || ''),
+          name: 'B站用户',
+          face: '',
+          level: 0,
+          vip: '',
+          isLogin: true,
+        };
+        client.user = user;
+        await client.save();
+      }
+      if (!user) {
+        return res.status(502).json({ status: 'error', message: '登录凭据校验失败，请重新扫码' });
+      }
+      qrSessions.delete(key);
+      authCheckedAt = Date.now();
+      return res.json({ status: 'success', user });
+    }
+    if (code === 86090) return res.json({ status: 'scanned', message: '已扫码，请在手机上确认登录' });
+    if (code === 86038) {
+      qrSessions.delete(key);
+      return res.json({ status: 'expired', message: '二维码已过期，请刷新' });
+    }
+    return res.json({ status: 'waiting', message: data.message || '请使用 B 站 App 扫码' });
+  } catch (error) {
+    res.status(502).json({ status: 'error', message: `查询扫码状态失败：${error.message}` });
+  }
+});
+
+app.post('/api/auth/logout', async (req, res) => {
+  try {
+    const keep = {};
+    for (const name of ['buvid3', 'buvid4', 'b_nut']) {
+      if (client.cookies[name]) keep[name] = client.cookies[name];
+    }
+    client.cookies = keep;
+    client.user = null;
+    await client.save();
+    authCheckedAt = Date.now();
+    res.json({ ok: true });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post('/api/crawl', async (req, res) => {
+  try {
+    const mid = String(req.body?.mid || '').trim();
+    if (!safeMid(mid)) return res.status(400).json({ error: '请输入正确的 UID（纯数字）' });
+    if (activeJobId) {
+      const active = jobs.get(activeJobId);
+      return res.status(409).json({ error: '已有复刻任务正在运行', job: active?.snapshot() || null });
+    }
+    const user = await checkAuth();
+    if (!user && !req.body?.guest) {
+      return res.status(401).json({ error: '请先扫码登录 B 站账号，或选择游客模式' });
+    }
+    const options = cleanOptions(req.body);
+    const job = new CrawlJob({ mid, options, client });
+    jobs.set(job.id, job);
+    activeJobId = job.id;
+    if (jobs.size > 30) {
+      const oldest = [...jobs.values()]
+        .filter((item) => item.state.status !== 'running' && item.state.status !== 'queued')
+        .sort((a, b) => a.state.startedAt - b.state.startedAt)
+        .slice(0, jobs.size - 30);
+      for (const item of oldest) jobs.delete(item.id);
+    }
+    job
+      .run()
+      .catch((error) => {
+        console.error('任务未捕获异常：', error);
+      })
+      .finally(() => {
+        if (activeJobId === job.id) activeJobId = null;
+      });
+    res.json({ jobId: job.id, job: job.snapshot() });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get('/api/jobs/:id', (req, res) => {
+  const job = jobs.get(req.params.id);
+  if (!job) return res.status(404).json({ error: '任务不存在' });
+  res.json(job.snapshot());
+});
+
+app.post('/api/jobs/:id/cancel', (req, res) => {
+  const job = jobs.get(req.params.id);
+  if (!job) return res.status(404).json({ error: '任务不存在' });
+  if (job.state.status !== 'running' && job.state.status !== 'queued') {
+    return res.json({ ok: false, job: job.snapshot(), message: '任务已经结束' });
+  }
+  job.cancel();
+  res.json({ ok: true, job: job.snapshot() });
+});
+
+app.get('/api/snapshots', async (req, res) => {
+  try {
+    res.json({ snapshots: await listSnapshots() });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get('/api/snapshots/:mid', async (req, res) => {
+  const mid = String(req.params.mid || '');
+  if (!safeMid(mid)) return res.status(400).json({ error: 'UID 不合法' });
+  const meta = await readJson(path.join(MIRRORS_DIR, mid, 'meta.json'), null);
+  if (!meta) return res.status(404).json({ error: '镜像不存在' });
+  res.json({ ...meta, mirrorPath: `/mirror/${mid}/` });
+});
+
+app.delete('/api/snapshots/:mid', async (req, res) => {
+  const mid = String(req.params.mid || '');
+  if (!safeMid(mid)) return res.status(400).json({ error: 'UID 不合法' });
+  if (activeJobId && jobs.get(activeJobId)?.mid === mid) {
+    return res.status(409).json({ error: '该 UID 正在复刻中，无法删除' });
+  }
+  const dir = path.join(MIRRORS_DIR, mid);
+  const meta = await readJson(path.join(dir, 'meta.json'), null);
+  if (!meta) return res.status(404).json({ error: '镜像不存在' });
+  await fs.rm(dir, { recursive: true, force: true });
+  res.json({ ok: true });
+});
+
+app.get('/api/snapshots/:mid/zip', async (req, res) => {
+  const mid = String(req.params.mid || '');
+  if (!safeMid(mid)) return res.status(400).json({ error: 'UID 不合法' });
+  const dir = path.join(MIRRORS_DIR, mid);
+  const meta = await readJson(path.join(dir, 'meta.json'), null);
+  if (!meta) return res.status(404).json({ error: '镜像不存在' });
+  res.setHeader('Content-Type', 'application/zip');
+  res.setHeader(
+    'Content-Disposition',
+    `attachment; filename="bili-space-${mid}-${String(meta.capturedAt || '').slice(0, 10)}.zip"`,
+  );
+  const archive = archiver('zip', { zlib: { level: 6 } });
+  archive.on('warning', (error) => console.warn('ZIP 警告：', error.message));
+  archive.on('error', (error) => {
+    console.error('ZIP 错误：', error);
+    res.destroy(error);
+  });
+  archive.pipe(res);
+  archive.directory(dir, false);
+  await archive.finalize();
+});
+
+app.use((req, res) => {
+  if (req.path.startsWith('/api/')) return res.status(404).json({ error: '接口不存在' });
+  res.status(404).send('Not found');
+});
+
+app.use((error, req, res, next) => {
+  console.error('服务器错误：', error);
+  if (res.headersSent) return next(error);
+  res.status(500).json({ error: error.message || '服务器内部错误' });
+});
+
+const server = app.listen(PORT, HOST, () => {
+  console.log('');
+  console.log('  BiliSpace 复刻机已启动');
+  console.log(`  打开：http://${HOST === '0.0.0.0' ? '127.0.0.1' : HOST}:${PORT}`);
+  console.log(`  数据目录：${DATA_DIR}`);
+  console.log(`  ffmpeg：${detectFfmpeg() ? '可用（支持 DASH 1080P 合并）' : '不可用（使用渐进式 MP4）'}`);
+  console.log('');
+});
+
+process.on('SIGINT', () => {
+  server.close(() => process.exit(0));
+});
