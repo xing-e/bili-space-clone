@@ -18,6 +18,9 @@
     videoSort: 'newest',
     dynamicFilter: 'all',
     videoFilter: 'all',
+    searchQuery: '',
+    searchTokens: [],
+    searchResults: null,
     focusVideoSearch: false,
     modal: null,
     lightbox: null,
@@ -161,9 +164,14 @@
   function tabsList() {
     const tabs = [
       { id: 'home', label: '主页' },
+    ];
+    if (state.searchQuery && state.searchResults) {
+      tabs.push({ id: 'search', label: '搜索', count: state.searchResults.total });
+    }
+    tabs.push(
       { id: 'videos', label: '投稿', count: (S.videos || []).length },
       { id: 'dynamics', label: '动态', count: (S.dynamics || []).length },
-    ];
+    );
     if ((S.articles || []).length) tabs.push({ id: 'articles', label: '专栏', count: S.articles.length });
     if ((S.collections || []).length) tabs.push({ id: 'collections', label: '合集', count: S.collections.length });
     return tabs;
@@ -172,6 +180,12 @@
   function renderTopbar() {
     return `<header class="topbar">
       <div class="brand"><span class="brand-mark">b</span><span>bilibili 空间镜像<small>BILISPACE ARCHIVE</small></span></div>
+      <div class="topbar-search">
+        <form id="global-search-form" role="search">
+          <input id="global-search" type="search" value="${esc(state.searchQuery)}" placeholder="搜索动态、视频、专栏…" aria-label="搜索动态、视频、专栏">
+          <button type="submit">搜索</button>
+        </form>
+      </div>
       <div class="topbar-spacer"></div>
       <span class="capture-note">抓取于 ${esc(formatDate(S.capturedAt))}</span>
       <span class="offline-pill"><i></i>离线镜像</span>
@@ -474,7 +488,223 @@
     </div></main>`;
   }
 
+  function searchTokensFromQuery(query) {
+    return String(query || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  }
+
+  function searchMatches(text, tokens) {
+    const hay = String(text || '').toLowerCase();
+    return tokens.every((token) => hay.includes(token));
+  }
+
+  function highlightSearchText(text, tokens) {
+    const raw = String(text || '');
+    if (!tokens || !tokens.length) return esc(raw);
+    const pattern = tokens
+      .slice()
+      .sort((a, b) => b.length - a.length)
+      .map((token) => token.replace(/[.*+?^${}()|[\]\\]/g, '\\  function renderPageInner() {'))
+      .join('|');
+    const re = new RegExp('(' + pattern + ')', 'gi');
+    return raw.split(re).map((part, index) => index % 2 === 1 ? `<mark>${esc(part)}</mark>` : esc(part)).join('');
+  }
+
+  function searchSnippet(text, tokens, radius = 70) {
+    const raw = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!raw) return '';
+    const lower = raw.toLowerCase();
+    let index = -1;
+    for (const token of tokens) {
+      const at = lower.indexOf(token);
+      if (at >= 0 && (index === -1 || at < index)) index = at;
+    }
+    if (index === -1) {
+      const short = raw.length > 140 ? raw.slice(0, 140) + '…' : raw;
+      return highlightSearchText(short, tokens);
+    }
+    const token = tokens.find((item) => lower.indexOf(item) === index) || tokens[0];
+    const start = Math.max(0, index - radius);
+    const end = Math.min(raw.length, index + token.length + radius);
+    let snippet = raw.slice(start, end);
+    if (start > 0) snippet = '…' + snippet;
+    if (end < raw.length) snippet += '…';
+    return highlightSearchText(snippet, tokens);
+  }
+
+  function collectDynamicSearchText(item) {
+    if (!item) return '';
+    return [
+      item.title,
+      item.text,
+      ...(item.richNodes || []).map((node) => node.text || node.origText || ''),
+      item.author?.name,
+      item.videoCard?.title,
+      item.videoCard?.desc,
+      item.videoCard?.bvid,
+      item.articleCard?.title,
+      item.articleCard?.desc,
+      item.liveCard?.title,
+      item.topic?.name,
+      item.orig ? collectDynamicSearchText(item.orig) : '',
+    ].filter(Boolean).join('\n');
+  }
+
+  function collectDynamicContentText(item) {
+    if (!item) return '';
+    return [
+      item.text,
+      item.title,
+      ...(item.richNodes || []).map((node) => node.text || node.origText || ''),
+      item.videoCard?.title,
+      item.videoCard?.desc,
+      item.articleCard?.title,
+      item.articleCard?.desc,
+      item.orig ? collectDynamicContentText(item.orig) : '',
+    ].filter(Boolean).join('\n');
+  }
+
+  function buildSearchResults(tokens) {
+    const results = { videos: [], dynamics: [], articles: [], collections: [], total: 0 };
+    if (!tokens.length) return results;
+    for (const dynamic of S.dynamics || []) {
+      const haystack = collectDynamicSearchText(dynamic);
+      if (!searchMatches(haystack, tokens)) continue;
+      const title = dynamic.title || dynamic.videoCard?.title || dynamic.articleCard?.title || dynamic.text || '动态';
+      const snippet = searchSnippet(collectDynamicContentText(dynamic), tokens);
+      results.dynamics.push({
+        typeLabel: dynamic.typeLabel || '动态',
+        title,
+        snippet,
+        meta: `${dynamic.author?.name || ''} · ${dynamic.pubText || formatDate(dynamic.pubTs)}`,
+        open: `data-open-dynamic="${esc(dynamic.id)}"`,
+      });
+    }
+    for (const video of S.videos || []) {
+      const haystack = [
+        video.title,
+        video.desc,
+        ...(video.tags || []),
+        video.owner?.name,
+        video.bvid,
+        ...(video.pages || []).map((page) => page.part || ''),
+      ].filter(Boolean).join('\n');
+      if (!searchMatches(haystack, tokens)) continue;
+      const snippet = searchSnippet([
+        video.desc,
+        (video.tags || []).join(' '),
+        video.owner?.name,
+        (video.pages || []).map((page) => page.part || '').join(' '),
+      ].filter(Boolean).join(' · '), tokens);
+      results.videos.push({
+        typeLabel: '视频',
+        title: video.title,
+        snippet,
+        meta: `${video.bvid} · ${formatCount(video.stat?.view)} 播放 · ${formatCount(video.stat?.danmaku)} 弹幕`,
+        open: `data-open-video="${esc(video.bvid)}"`,
+      });
+    }
+    for (const article of S.articles || []) {
+      const haystack = [
+        article.title,
+        article.summary,
+        article.author?.name,
+        ...(article.blocks || []).filter((block) => block.type === 'text').map((block) => block.text),
+      ].filter(Boolean).join('\n');
+      if (!searchMatches(haystack, tokens)) continue;
+      const snippet = searchSnippet([
+        article.summary,
+        ...(article.blocks || []).filter((block) => block.type === 'text').map((block) => block.text),
+      ].filter(Boolean).join('\n'), tokens);
+      results.articles.push({
+        typeLabel: '专栏',
+        title: article.title,
+        snippet,
+        meta: `${article.author?.name || ''} · ${formatDate(article.publishTime)}`,
+        open: `data-open-article="${esc(article.id)}"`,
+      });
+    }
+    for (const collection of S.collections || []) {
+      const haystack = [
+        collection.name,
+        collection.description,
+        ...(collection.archives || []).map((archive) => archive.title),
+      ].filter(Boolean).join('\n');
+      if (!searchMatches(haystack, tokens)) continue;
+      const snippet = searchSnippet([
+        collection.description,
+        ...(collection.archives || []).map((archive) => archive.title),
+      ].filter(Boolean).join('\n'), tokens);
+      results.collections.push({
+        typeLabel: collection.type === 'season' ? '合集' : '视频列表',
+        title: collection.name,
+        snippet,
+        meta: `${formatCount(collection.total || collection.archives?.length || 0)} 个视频`,
+        open: `data-open-collection="${esc(collection.id)}"`,
+      });
+    }
+    results.total = results.videos.length + results.dynamics.length + results.articles.length + results.collections.length;
+    return results;
+  }
+
+  function performSearch(query) {
+    const rawQuery = String(query || '').trim();
+    if (!rawQuery) {
+      clearSearch();
+      return;
+    }
+    const tokens = searchTokensFromQuery(rawQuery);
+    state.searchQuery = rawQuery;
+    state.searchTokens = tokens;
+    state.searchResults = buildSearchResults(tokens);
+    state.tab = 'search';
+    if (state.modal) closeModal();
+    if (state.lightbox) closeLightbox();
+    renderApp();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function clearSearch() {
+    state.searchQuery = '';
+    state.searchTokens = [];
+    state.searchResults = null;
+    if (state.tab === 'search') state.tab = 'home';
+    renderApp();
+  }
+
+  function renderSearchResult(result) {
+    return `<article class="card search-result" ${result.open} tabindex="0" role="button">
+      <div class="search-result-head">
+        <span class="search-type">${esc(result.typeLabel)}</span>
+        <span class="search-result-title">${highlightSearchText(result.title, state.searchTokens)}</span>
+      </div>
+      ${result.snippet ? `<p class="search-result-snippet">${result.snippet}</p>` : ''}
+      <div class="search-result-meta">${esc(result.meta)}</div>
+    </article>`;
+  }
+
+  function renderSearchPage() {
+    const results = state.searchResults || { videos: [], dynamics: [], articles: [], collections: [], total: 0 };
+    const groups = [
+      { label: '动态', items: results.dynamics },
+      { label: '视频', items: results.videos },
+      { label: '专栏', items: results.articles },
+      { label: '合集 / 视频列表', items: results.collections },
+    ];
+    const sections = groups.filter((group) => group.items.length).map((group) => `<section class="section">
+      <div class="section-head"><h2 class="section-title">${esc(group.label)} <span class="section-sub">${group.items.length}</span></h2></div>
+      <div class="search-results">${group.items.map(renderSearchResult).join('')}</div>
+    </section>`).join('');
+    return `<main class="page"><div class="container">
+      <div class="toolbar">
+        <div class="toolbar-left"><h2 class="section-title" style="margin:0">搜索：${esc(state.searchQuery)}</h2><span class="section-sub">共 ${results.total} 条结果</span></div>
+        <button class="btn btn-sm btn-ghost" type="button" data-clear-search>清空搜索</button>
+      </div>
+      ${sections || emptyHTML('没有找到匹配内容', `没有找到包含“${state.searchQuery}”的动态、视频、专栏或合集。`)}
+    </div></main>`;
+  }
+
   function renderPageInner() {
+    if (state.tab === 'search') return renderSearchPage();
     if (state.tab === 'videos') return renderVideosPage();
     if (state.tab === 'dynamics') return renderDynamicsPage();
     if (state.tab === 'articles') return renderArticlesPage();
@@ -1151,6 +1381,7 @@
     if (target.closest('[data-lightbox-next]')) { moveLightbox(1); return; }
     if (target.classList.contains('lightbox')) { closeLightbox(); return; }
 
+    if (target.closest('[data-clear-search]')) { clearSearch(); return; }
     if (target.closest('[data-close-modal]')) { closeModal(); return; }
     if (target.matches('[data-modal-backdrop]')) { closeModal(); return; }
 
@@ -1258,6 +1489,12 @@
   }
 
   function handleSubmit(event) {
+    if (event.target && event.target.id === 'global-search-form') {
+      event.preventDefault();
+      const input = document.getElementById('global-search');
+      performSearch(input ? input.value : '');
+      return;
+    }
     const form = event.target.closest ? event.target.closest('.comment-form') : null;
     if (!form) return;
     event.preventDefault();

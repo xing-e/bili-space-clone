@@ -74,7 +74,7 @@ export class CrawlJob {
 
   setStage(stage, progress, message) {
     this.state.stage = stage;
-    if (typeof progress === 'number') this.state.progress = Math.max(0, Math.min(100, progress));
+    if (typeof progress === 'number') this.state.progress = Math.round(Math.max(0, Math.min(100, progress)) * 100) / 100;
     if (message) this.state.message = message;
     this.state.updatedAt = Date.now();
   }
@@ -487,7 +487,7 @@ export class CrawlJob {
     const snapshot = {
       schema: 1,
       app: 'BiliSpace Clone',
-      appVersion: '1.0.2',
+      appVersion: '1.0.3',
       capturedAt,
       mid: this.mid,
       profile,

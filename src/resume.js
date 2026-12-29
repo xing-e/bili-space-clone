@@ -92,7 +92,7 @@ export class ResumeJob {
 
   setStage(stage, progress, message) {
     this.state.stage = stage;
-    if (typeof progress === 'number') this.state.progress = Math.max(0, Math.min(100, progress));
+    if (typeof progress === 'number') this.state.progress = Math.round(Math.max(0, Math.min(100, progress)) * 100) / 100;
     if (message) this.state.message = message;
     this.state.updatedAt = Date.now();
   }

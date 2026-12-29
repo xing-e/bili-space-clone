@@ -343,10 +343,11 @@
       statusEl.className = 'pill ' + st.cls;
     }
     const pct = Math.max(0, Math.min(100, Number(job.progress) || 0));
+    const pctText = pct.toFixed(2);
     const bar = $('progress-bar');
-    if (bar) bar.style.width = pct + '%';
+    if (bar) bar.style.width = pctText + '%';
     const percent = $('progress-percent');
-    if (percent) percent.textContent = pct + '%';
+    if (percent) percent.textContent = pctText + '%';
     const message = $('progress-message');
     if (message) message.textContent = job.message || '';
     const liveEl = $('progress-live');

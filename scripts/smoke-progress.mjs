@@ -1,4 +1,5 @@
 import puppeteer from 'puppeteer-core';
+
 const browser = await puppeteer.launch({
   executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe',
   headless: 'new',
@@ -10,13 +11,9 @@ await page.setViewport({ width: 1440, height: 1100 });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const errors = [];
 page.on('pageerror', (err) => errors.push(err.message));
-await page.goto('http://127.0.0.1:43110/', { waitUntil: 'networkidle2' });
-await sleep(300);
-await page.click('[data-action="guest-mode"]');
-await sleep(200);
 let polls = 0;
 const baseJob = {
-  id: 'mockjob', mid: '3546834857363876', status: 'running', stage: 'videos', message: '处理投稿 3/15 · 缓存 BV1test', progress: 42.5,
+  id: 'mockjob', mid: '3546834857363876', status: 'running', stage: 'videos', message: '处理投稿 3/15 · 缓存 BV1test', progress: 94.03253434345,
   counts: { videos: 3, dynamics: 12, articles: 0, collections: 0, comments: 120, cachedVideos: 3, frames: 3, danmaku: 200, assets: 88, failures: 0 },
   logs: [
     { time: Date.now() - 3000, level: 'info', message: '开始复刻 UID 3546834857363876' },
@@ -24,9 +21,22 @@ const baseJob = {
   ],
   startedAt: Date.now() - 5000, updatedAt: Date.now(), finishedAt: null, error: null, result: null,
 };
+const mockMeta = {
+  loggedIn: true,
+  user: { mid: '3546834857363876', name: '气入偶像', face: '', level: 6, vip: '', isLogin: true },
+  guestAvailable: true,
+  ffmpeg: true,
+  activeJob: null,
+  jobs: [],
+  snapshots: [],
+  version: '1.0.3',
+};
 await page.setRequestInterception(true);
 page.on('request', async (request) => {
   const url = request.url();
+  if (url.endsWith('/api/meta')) {
+    return request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(mockMeta) });
+  }
   if (url.endsWith('/api/crawl') && request.method() === 'POST') {
     return request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ jobId: 'mockjob', job: baseJob }) });
   }
@@ -40,6 +50,12 @@ page.on('request', async (request) => {
   }
   return request.continue();
 });
+await page.goto('http://127.0.0.1:43110/', { waitUntil: 'networkidle2' });
+await sleep(300);
+if (await page.$('[data-action="guest-mode"]')) {
+  await page.click('[data-action="guest-mode"]');
+  await sleep(200);
+}
 await page.click('#start-crawl');
 await sleep(500);
 const running = await page.evaluate(() => ({
