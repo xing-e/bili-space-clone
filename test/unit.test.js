@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BiliClient, parseDanmakuXml, normalizeComment, extractArticleBlocks } from '../src/bili.js';
 import { formatDuration, normalizeUrl, formatBytes, stripHtml } from '../src/util.js';
+import { ResumeJob } from '../src/resume.js';
 
 test('WBI 签名与文档示例一致', () => {
   const client = new BiliClient();
@@ -63,4 +64,32 @@ test('URL 归一化与工具函数', () => {
   assert.equal(formatDuration(3661), '1:01:01');
   assert.equal(formatBytes(1536), '1.50 KB');
   assert.equal(stripHtml('<p>a<br>b &amp; c</p>').trim(), 'a\nb & c');
+});
+
+test('继续复刻日志记录补充评论数量', async () => {
+  const comments = Array.from({ length: 10 }, (_, index) => ({
+    rpid: String(index + 1),
+    mid: 1,
+    content: '评论 ' + index,
+  }));
+  const job = new ResumeJob({
+    mid: '1',
+    options: { commentMode: 'all', commentLimit: 100, fullReplies: true },
+    client: { fetchComments: async () => ({ count: 10, fetched: 10, list: comments }) },
+  });
+  const logs = [];
+  job.log = (message) => logs.push(message);
+  job.setStage = () => {};
+  const existing = { top: null, list: comments.slice(0, 4), count: 10, fetched: 4 };
+  const result = await job.resolveComments({
+    type: 1,
+    oid: '1',
+    existing,
+    existingCount: 10,
+    ctx: { assets: { localize: async (url) => url }, ownerMid: '1' },
+    label: '视频 BVtest',
+  });
+  assert.equal(result.list.length, 10);
+  assert.equal(job.commentsAdded, 6);
+  assert.match(logs[0], /补充评论 6 条，已有评论 10 条（4\+6） · 视频 BVtest/);
 });
