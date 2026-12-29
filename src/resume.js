@@ -22,6 +22,41 @@ function emptyComments() {
   return { top: null, list: [], count: 0, fetched: 0, disabled: false, limitHit: false };
 }
 
+function commentLikeMap(comments) {
+  const map = new Map();
+  const visit = (comment) => {
+    if (!comment) return;
+    const rpid = String(comment.rpid || '');
+    if (rpid) map.set(rpid, Number(comment.like || 0));
+    for (const reply of comment.replies || []) visit(reply);
+  };
+  if (comments?.top) visit(comments.top);
+  for (const item of comments?.list || []) visit(item);
+  return map;
+}
+
+function countLikeChanges(before, after) {
+  const oldMap = commentLikeMap(before);
+  const newMap = commentLikeMap(after);
+  let changed = 0;
+  for (const [rpid, like] of newMap) {
+    if (oldMap.has(rpid) && oldMap.get(rpid) !== like) changed += 1;
+  }
+  return changed;
+}
+
+function formatStatChanges(previous, next) {
+  if (!previous) return '';
+  const parts = [];
+  const prevLike = Number(previous.like || 0);
+  const nextLike = Number(next?.like || 0);
+  if (prevLike !== nextLike) parts.push(`赞 ${prevLike}→${nextLike}`);
+  const prevShare = Number(previous.share ?? previous.forward ?? 0);
+  const nextShare = Number(next?.share ?? next?.forward ?? 0);
+  if (prevShare !== nextShare) parts.push(`转发 ${prevShare}→${nextShare}`);
+  return parts.length ? '；' + parts.join('，') : '';
+}
+
 function normalizeTargets(value) {
   const list = Array.isArray(value) ? value : [];
   const out = [];
@@ -187,7 +222,8 @@ export class ResumeJob {
     if (!type || !oid || this.options.commentMode === 'none') return existing || emptyComments();
     const oldFetched = existing ? countComments(existing) : 0;
     const count = Number(existingCount || existing?.count || 0);
-    if (existing && oldFetched >= count && !this.options.forceComments) return existing;
+    const refreshLikes = this.options.refreshCommentLikes === true;
+    if (existing && oldFetched >= count && (count === 0 || (!this.options.forceComments && !refreshLikes))) return existing;
     const limit = this.options.commentMode === 'hot'
       ? Math.min(100, Number(this.options.commentLimit) || 100)
       : Number(this.options.commentLimit || 0);
@@ -210,6 +246,8 @@ export class ResumeJob {
           this.commentsAdded += added;
           this.log(`补充评论 ${added} 条，已有评论 ${newFetched} 条（${oldFetched}+${added}） · ${label}`);
         }
+        const likeChanges = countLikeChanges(existing, normalized);
+        if (likeChanges > 0) this.log(`刷新评论点赞：${label}（${likeChanges} 条）`);
         return normalized;
       }
       return existing || normalized;
@@ -532,7 +570,7 @@ export class ResumeJob {
           else videos.push(video);
           snapshot.videos = videos;
           await this.writeLive(snapshot, assets);
-          this.log(`投稿 ${index + 1}/${total} 已更新：${detail.title}（已有评论 ${countComments(comments)}）`);
+          this.log(`投稿 ${index + 1}/${total} 已更新：${detail.title}（已有评论 ${countComments(comments)}）${formatStatChanges(existing?.stat, video.stat)}`);
         }
       }
       if (videoList) {
@@ -593,7 +631,7 @@ export class ResumeJob {
           else dynamics.push(dynamic);
           snapshot.dynamics = dynamics;
           await this.writeLive(snapshot, assets);
-          this.log(`动态 ${index + 1}/${total} 已更新：${dynamic.id}（已有评论 ${countComments(dynamic.comments)}）`);
+          this.log(`动态 ${index + 1}/${total} 已更新：${dynamic.id}（已有评论 ${countComments(dynamic.comments)}）${formatStatChanges(existing?.stats, dynamic.stats)}`);
         }
       }
       snapshot.dynamics = dynamics;

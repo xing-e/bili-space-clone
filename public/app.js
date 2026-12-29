@@ -284,6 +284,7 @@
       includeCollections: Boolean($('opt-collections')?.checked),
       maxVideos: Math.max(0, Number($('opt-max-videos')?.value) || 0),
       maxDynamics: Math.max(0, Number($('opt-max-dynamics')?.value) || 0),
+      refreshCommentLikes: Boolean($('opt-refresh-comment-likes')?.checked),
       guest: state.guest && !state.loggedIn,
     };
   }

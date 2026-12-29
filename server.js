@@ -260,6 +260,7 @@ function cleanOptions(body = {}) {
     maxVideos,
     maxDynamics,
     forceComments: body.forceComments === true,
+    refreshCommentLikes: body.refreshCommentLikes !== false,
     partial: body.partial === true || targets.length > 0,
     targets,
     includeComments: body.includeComments !== false,
@@ -293,7 +294,7 @@ app.get('/api/meta', async (req, res) => {
       runningJobs: runningJobs.size,
       queuedJobs: jobQueue.length,
       snapshots,
-      version: '1.0.11',
+      version: '1.0.12',
     });
   } catch (error) {
     res.status(500).json({ error: error.message });

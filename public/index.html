@@ -112,6 +112,11 @@
             <label class="field-inline"><span>最多投稿数（0 = 全部）</span><input id="opt-max-videos" class="input" type="number" min="0" value="0"></label>
             <label class="field-inline"><span>最多动态数（0 = 全部）</span><input id="opt-max-dynamics" class="input" type="number" min="0" value="0"></label>
           </div>
+          <label class="switch-row" style="margin-top:12px">
+            <span><b>刷新评论点赞数</b><small>继续复刻时重新拉取已缓存评论以更新点赞，较慢</small></span>
+            <input id="opt-refresh-comment-likes" type="checkbox" checked>
+            <i class="switch"></i>
+          </label>
           <p class="hint">评论上限设为 0 表示全量抓取，热门账号可能需要较长时间；抓取过程会遵守请求间隔并自动重试。</p>
         </details>
         <div id="crawl-hint" class="hint"></div>

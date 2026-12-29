@@ -196,3 +196,57 @@ test('忽略空置顶评论占位', async () => {
   assert.equal(legacy.top, null);
   assert.equal(legacy.list.length, 1);
 });
+
+test('继续复刻可刷新评论点赞数', async () => {
+  const existing = {
+    top: null,
+    count: 1,
+    fetched: 2,
+    list: [{ rpid: '1', mid: '7', name: '用户', content: '评论', like: 0, replies: [{ rpid: '2', mid: '8', name: '回复者', content: '回复', like: 0 }] }],
+  };
+  const payload = {
+    count: 1,
+    fetched: 2,
+    list: [{ rpid: '1', mid: '7', name: '用户', content: '评论', like: 9, replies: [{ rpid: '2', mid: '8', name: '回复者', content: '回复', like: 3 }] }],
+  };
+  let calls = 0;
+  const job = new ResumeJob({
+    mid: '1',
+    options: { commentMode: 'all', commentLimit: 100, fullReplies: true, refreshCommentLikes: true },
+    client: { fetchComments: async () => { calls += 1; return payload; } },
+  });
+  const logs = [];
+  job.log = (message) => logs.push(message);
+  job.setStage = () => {};
+  const result = await job.resolveComments({
+    type: 1,
+    oid: '1',
+    existing,
+    existingCount: 1,
+    ctx: { assets: { localize: async (url) => url }, ownerMid: '7' },
+    label: '视频 BVtest',
+  });
+  assert.equal(calls, 1);
+  assert.equal(result.list[0].like, 9);
+  assert.equal(result.list[0].replies[0].like, 3);
+  assert.ok(logs.some((line) => line.includes('刷新评论点赞')));
+
+  let skippedCalls = 0;
+  const skipped = new ResumeJob({
+    mid: '1',
+    options: { commentMode: 'all', commentLimit: 100, fullReplies: true },
+    client: { fetchComments: async () => { skippedCalls += 1; return payload; } },
+  });
+  skipped.log = () => {};
+  skipped.setStage = () => {};
+  const unchanged = await skipped.resolveComments({
+    type: 1,
+    oid: '1',
+    existing,
+    existingCount: 1,
+    ctx: { assets: { localize: async (url) => url }, ownerMid: '7' },
+    label: '视频 BVtest',
+  });
+  assert.equal(skippedCalls, 0);
+  assert.equal(unchanged.list[0].like, 0);
+});

@@ -37,6 +37,7 @@
       loading: false,
       includeComments: true,
       includeDanmaku: true,
+      refreshLikes: true,
       error: '',
     },
     local: loadLocal(),
@@ -934,6 +935,7 @@
           <div class="supplement-options">
             <label><input type="checkbox" id="supplement-comments"${supp.includeComments ? ' checked' : ''}> 补充评论</label>
             <label><input type="checkbox" id="supplement-danmaku"${supp.includeDanmaku ? ' checked' : ''}> 补充弹幕（仅视频）</label>
+            <label><input type="checkbox" id="supplement-refresh-likes"${supp.refreshLikes ? ' checked' : ''}> 刷新评论点赞</label>
           </div>
         </div>
         <div id="supplement-lists" class="supplement-lists">${renderSupplementListsHTML()}</div>
@@ -1068,6 +1070,7 @@
           maxDynamics: 0,
           includeComments: supp.includeComments,
           includeDanmaku: supp.includeDanmaku,
+          refreshCommentLikes: supp.refreshLikes,
         }),
       });
       supp.loading = false;
@@ -1965,6 +1968,10 @@
     }
     if (event.target.id === 'supplement-danmaku') {
       state.supplement.includeDanmaku = event.target.checked;
+      return;
+    }
+    if (event.target.id === 'supplement-refresh-likes') {
+      state.supplement.refreshLikes = event.target.checked;
       return;
     }
     if (event.target.matches('[data-supplement-select]')) {
