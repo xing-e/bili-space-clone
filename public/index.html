@@ -143,7 +143,11 @@
           <span class="eyebrow">OFFLINE LIBRARY</span>
           <h2>已保存的镜像</h2>
         </div>
-        <span id="library-count" class="pill pill-soft">0 个</span>
+        <div class="library-actions">
+          <span id="library-count" class="pill pill-soft">0 个</span>
+          <button class="btn btn-sm" type="button" data-action="import-zip">导入 ZIP</button>
+          <input id="zip-input" type="file" accept=".zip,application/zip" hidden>
+        </div>
       </div>
       <div id="snapshot-grid" class="snapshot-grid"></div>
     </section>

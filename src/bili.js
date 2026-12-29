@@ -13,6 +13,15 @@ const MIXIN_KEY_ENC_TAB = [
 
 const RETRY_CODES = new Set([-352, -412, -509, -799]);
 
+const RISK_PARAMS = {
+  'x-bili-locale-json': JSON.stringify({ c_locale: { language: 'zh', script: 'Hans' }, always_translate: false }),
+  'x-bili-device-req-json': JSON.stringify({ platform: 'web', device: 'pc', spmid: '333.1387', mobi_app: 'web_cn' }),
+  dm_img_list: '[]',
+  dm_img_str: 'V2ViR0wgMS4wIChPcGVuR0wgRVMgMi4wIENocm9taXVtKQ',
+  dm_cover_img_str: 'QU5HTEUgKEludGVsLCBJbnRlbChSKSBVSEQgR3JhcGhpY3MgNjMwLCBPcGVuR0wgNC42KUdvb2dsZSBJbmMuIChJbnRlbCBeXkltYWdlTGFzdE1vZGVsXkVudGl0eUlkXkIwNjgzMjk2KSxEaXJlY3QzRDExIHZzXzVfMCBwc181XzApLCBJbnRlbChSKSBVSEQgR3JhcGhpY3MgNjMwJw',
+  dm_img_inter: JSON.stringify({ ds: [], wh: [0, 0, 0], of: [0, 0, 0] }),
+};
+
 function normalizeNavUser(data) {
   if (!data || !data.mid) return null;
   return {
@@ -276,7 +285,7 @@ export class BiliClient {
   async fetchProfile(mid, options = {}) {
     const info = await this.api(
       '/x/space/wbi/acc/info',
-      { mid },
+      { mid, ...RISK_PARAMS },
       { sign: true, referer: `https://space.bilibili.com/${mid}`, ...options },
     );
     if (info.code !== 0) {
@@ -296,7 +305,20 @@ export class BiliClient {
     for (;;) {
       const json = await this.api(
         '/x/space/wbi/arc/search',
-        { mid, ps, pn, order: 'pubdate', platform: 'web', web_location: 1550101, order_avoided: true },
+        {
+          mid,
+          ps: 40,
+          pn,
+          tid: 0,
+          special_type: '',
+          order: 'pubdate',
+          index: 0,
+          keyword: '',
+          order_avoided: true,
+          platform: 'web',
+          web_location: 333.1387,
+          ...RISK_PARAMS,
+        },
         { sign: true, referer: `https://space.bilibili.com/${mid}/video`, signal },
       );
       if (json.code !== 0) {
@@ -334,6 +356,8 @@ export class BiliClient {
             platform: 'web',
             features: FEATURES,
             web_location: 333.1387,
+            space_login_group: 3,
+            ...RISK_PARAMS,
           },
           {
             sign: false,
@@ -372,97 +396,10 @@ export class BiliClient {
     return { items: max > 0 ? all.slice(0, max) : all, total };
   }
 
-  async fetchCommentsLegacy({ type, oid, limit = 0, fullReplies = true, mode = 2, signal, log }) {
-    if (!type || !oid) return { list: [], top: null, count: 0, fetched: 0, disabled: false, limitHit: false };
-    const result = { list: [], top: null, count: 0, fetched: 0, disabled: false, limitHit: false };
-    const seen = new Set();
-    const typeNum = Number(type);
-    const oidStr = String(oid);
-    const pageSize = 20;
-    let pn = 1;
-
-    try {
-      for (;;) {
-        if (limit > 0 && result.fetched >= limit) {
-          result.limitHit = true;
-          break;
-        }
-        const json = await this.api(
-          '/x/v2/reply',
-          { type: typeNum, oid: oidStr, pn, ps: pageSize, sort: mode === 3 ? 2 : 0, nohot: 0 },
-          { referer: 'https://www.bilibili.com/', signal },
-        );
-        if (json.code === 12002) {
-          result.disabled = true;
-          break;
-        }
-        if (json.code !== 0) {
-          log?.(`评论读取失败（type=${typeNum} oid=${oidStr}）：${json.message || json.code}`, 'warn');
-          break;
-        }
-        const data = json.data || {};
-        const page = data.page || {};
-        result.count = Number(page.count || data.cursor?.all_count || result.count || 0);
-        if (pn === 1 && data.upper?.top) {
-          const top = data.upper.top;
-          result.top = normalizeComment(top, { ownerMid: this.user?.mid || null, isTop: true });
-          result.fetched += 1;
-          seen.add(String(top.rpid_str || top.rpid));
-        }
-        const replies = data.replies || [];
-        if (!replies.length) break;
-        for (const raw of replies) {
-          if (limit > 0 && result.fetched >= limit) {
-            result.limitHit = true;
-            break;
-          }
-          const normalized = normalizeComment(raw, { ownerMid: this.user?.mid || null });
-          const rpid = String(raw.rpid_str || raw.rpid);
-          if (seen.has(rpid)) continue;
-          seen.add(rpid);
-          result.fetched += 1;
-          const remaining = limit > 0 ? Math.max(0, limit - result.fetched) : 0;
-          if (fullReplies && Number(raw.rcount || 0) > (raw.replies?.length || 0) && (limit === 0 || remaining > 0)) {
-            normalized.replies = await this.fetchSubReplies({
-              type: typeNum,
-              oid: oidStr,
-              root: rpid,
-              existing: raw.replies || [],
-              limit: remaining,
-              signal,
-            });
-            result.fetched += normalized.replies.length;
-          } else {
-            normalized.replies = (raw.replies || []).map((child) =>
-              normalizeComment(child, { ownerMid: this.user?.mid || null, parentRoot: rpid }),
-            );
-          }
-          normalized.replyCount = Number(raw.rcount || normalized.replies.length || 0);
-          result.list.push(normalized);
-          if (limit > 0 && result.fetched >= limit) {
-            result.limitHit = true;
-            break;
-          }
-        }
-        const count = Number(page.count || 0);
-        if (limit > 0 && result.fetched >= limit) break;
-        if (replies.length < pageSize) break;
-        if (count && pn * pageSize >= count) break;
-        pn += 1;
-        if (pn > 500) break;
-      }
-    } catch (error) {
-      if (error?.name === 'AbortError') throw error;
-      log?.(`评论读取异常（type=${typeNum} oid=${oidStr}）：${error.message}`, 'warn');
-    }
-    return result;
-  }
-
   async fetchComments(options) {
-    const result = await this.fetchCommentsNew(options);
-    if (result.fetched > 0 || result.disabled) return result;
-    const legacy = await this.fetchCommentsLegacy(options);
-    return legacy.fetched > 0 ? legacy : result.count ? result : legacy;
+    // 旧的 /x/v2/reply 接口现在很容易返回 -412（request was banned），
+    // 统一使用 Web 端当前的 /x/v2/reply/wbi/main 评论接口。
+    return this.fetchCommentsNew(options);
   }
 
   async fetchCommentsNew({ type, oid, limit = 0, fullReplies = true, mode = 2, signal, log }) {
@@ -471,8 +408,8 @@ export class BiliClient {
     const seen = new Set();
     const typeNum = Number(type);
     const oidStr = String(oid);
-    let next = 0;
-    let lastNext = null;
+    let offset = '';
+    let lastOffset = null;
     let page = 0;
     try {
       for (;;) {
@@ -481,15 +418,28 @@ export class BiliClient {
           break;
         }
         const json = await this.api(
-          '/x/v2/reply/main',
-          { type: typeNum, oid: oidStr, mode: mode === 3 ? 3 : 2, next, ps: 20, plat: 1, web_location: 1315875 },
-          { referer: 'https://www.bilibili.com/', signal },
+          '/x/v2/reply/wbi/main',
+          {
+            oid: oidStr,
+            type: typeNum,
+            mode: mode === 3 ? 3 : 2,
+            pagination_str: JSON.stringify({ offset }),
+            plat: 1,
+            seek_rpid: '',
+            extra: JSON.stringify({ spmid: '333.788.0.0' }),
+            web_location: 1315875,
+            'x-bili-locale-json': JSON.stringify({ c_locale: { language: 'zh', script: 'Hans' }, always_translate: false }),
+          },
+          { sign: true, referer: 'https://www.bilibili.com/', signal },
         );
         if (json.code === 12002) {
           result.disabled = true;
           break;
         }
-        if (json.code !== 0) break;
+        if (json.code !== 0) {
+          log?.(`评论接口返回 ${json.code}（${json.message || '未知错误'}），可能是风控或需要登录`, 'warn');
+          break;
+        }
         const data = json.data || {};
         const cursor = data.cursor || {};
         result.count = Number(cursor.all_count || data.page?.count || result.count || 0);
@@ -538,9 +488,10 @@ export class BiliClient {
         }
         if (limit > 0 && result.fetched >= limit) break;
         if (cursor.is_end) break;
-        if (cursor.next === undefined || cursor.next === null || String(cursor.next) === String(lastNext)) break;
-        lastNext = cursor.next;
-        next = cursor.next;
+        const nextOffset = cursor.pagination_reply?.next_offset;
+        if (nextOffset === undefined || nextOffset === null || nextOffset === '' || String(nextOffset) === String(lastOffset)) break;
+        lastOffset = nextOffset;
+        offset = String(nextOffset);
         page += 1;
         if (page > 500) break;
       }
@@ -548,6 +499,7 @@ export class BiliClient {
       if (error?.name === 'AbortError') throw error;
       log?.(`评论读取异常（type=${typeNum} oid=${oidStr}）：${error.message}`, 'warn');
     }
+    result.count = Math.max(result.count, result.fetched);
     return result;
   }
 

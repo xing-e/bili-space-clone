@@ -41,7 +41,7 @@
   - 不缓存：仍然可以点击视频，播放页只显示**该视频第一帧的截图**，不可播放。
 - **离线交互**：标签页、搜索、排序、动态筛选、图片灯箱、视频分 P、评论展开、弹幕开关、关注/点赞/评论表单。
 - **纯静态离线镜像**：所有图片、视频、弹幕、评论和页面脚本都在镜像目录内，直接打开 `index.html` 即可，不依赖服务器和网络。
-- **ZIP 下载**：在主页的“已保存的镜像”里可把整个离线镜像打包下载。
+- **ZIP 下载 / 导入**：可把整个离线镜像打包下载；也可以把之前导出的 ZIP 重新导入，恢复到“已保存的镜像”。导入会校验 ZIP 路径、`meta.json`、`data.js` 与 `index.html`，并自动处理同名 UID 的覆盖确认。
 - **本地互动**：关注、点赞、评论等按钮只修改本机浏览器内的状态，不会回写 B 站。
 
 ## 快速开始
@@ -114,12 +114,30 @@ data/mirrors/<UID>/
 - 只抓取**当前登录账号本来就能看到的公开内容**；私密、仅粉丝可见、充电专属、付费内容不会绕过权限。
 - 动态列表接口在未登录/风控边缘会间歇性返回空列表。程序会重试同一分页；如果多次仍为空，会在日志里提示。
 - 评论默认全量抓取（`评论上限 = 0`）。热门账号可能有数万条评论，耗时较长；可以设置上限或选择“仅热门评论”。
+- 评论接口已从旧的 `/x/v2/reply` 切换到 Web 端当前的 `/x/v2/reply/wbi/main`（带 WBI 签名和 `pagination_str` 翻页）。旧接口在风控下会返回 `-412 request was banned`，新接口在登录状态下支持完整分页；**游客模式下 B 站只返回少量热门/最新评论**，这是接口侧限制，不是抓取失败。
 - 转发动态中的原动态、转发视频、他人投稿只保存卡片信息，不会缓存对方的视频文件。
 - 合集/系列只抓取公开列表；私密收藏夹不会抓取。
 - 直播只保存主页上的直播间卡片快照，不录制直播。
 - 专栏正文优先从 `www.bilibili.com/read/cv<id>` 的 SSR 页面提取；如果页面结构变化，会保留摘要。
 - B 站接口可能随时调整；如果某个阶段失败，任务日志会显示原因，其余内容仍会尽量生成。
 - 所有离线互动只写入本机浏览器，不会对 B 站产生任何写操作。
+
+## 导入 ZIP 恢复镜像
+
+在控制台“已保存的镜像”右侧点击 **导入 ZIP**，选择之前导出的镜像 ZIP。程序会：
+
+1. 把 ZIP 解压到临时目录，并拒绝绝对路径、`..`、符号链接等不安全条目；
+2. 校验 `index.html`、`data.js`、`meta.json` 是否存在；
+3. 从 `meta.json` 读取 UID，若同名镜像已存在会提示覆盖；
+4. 原子替换旧镜像，并重新计算体积。
+
+导入后的镜像和直接抓取生成的镜像完全一致，可立即“打开镜像”或再次下载 ZIP。ZIP 内文件可以在根目录，也可以统一放在一个顶层文件夹内。
+
+也可以直接调用接口：
+
+```bash
+curl -X POST "http://127.0.0.1:43110/api/snapshots/import?overwrite=1" \n  -F "file=@bili-space-3546834857363876.zip;type=application/zip"
+```
 
 ## 配置
 
@@ -164,6 +182,15 @@ node scripts/merge-dynamics.mjs <UID> [cookieFile]
 
 `merge-dynamics.mjs` 和 `fill-missing-comments.mjs` 默认读取 `data/browser-cookies.json`。如果只想刷新动态，可以在服务运行时使用，但要注意 B 站风控和请求间隔。
 
+如果抓取被中断，`data/builds/<UID>-...` 里已经下载了 `assets/` 与 `media/`，但缺少 `data.js`，可以用下面的脚本从半成品构建目录恢复：
+
+```bash
+# 先在浏览器中抓取投稿列表（Node 直连被风控时使用）
+node scripts/fetch-videolist-browser.mjs <UID>
+# 再从半成品目录重建；COMMENT_LIMIT=0 表示评论不限量
+COMMENT_LIMIT=0 node scripts/rebuild-from-build.mjs <UID> data/builds/<UID>-xxxx data/videolist.json
+```
+
 生成该文件（游客 Cookie 引导）：
 
 ```bash
@@ -199,6 +226,7 @@ node scripts/smoke-interactions.mjs # 关注、搜索、筛选、灯箱、评论
 node scripts/smoke-offline.mjs      # 直接用 file:// 打开离线镜像
 node scripts/smoke-responsive.mjs   # 移动端布局
 node scripts/smoke-progress.mjs     # 抓取进度 UI（使用 mock 任务）
+node scripts/smoke-import.mjs       # ZIP 导入 UI
 ```
 
 （脚本里的 UID、端口和 Chrome 路径可按需修改。）

@@ -18,6 +18,7 @@
   const progressPanel = $('progress-panel');
   const loginBody = $('login-body');
   const uidInput = $('uid-input');
+  const zipInput = $('zip-input');
 
   function esc(value) {
     return String(value == null ? '' : value)
@@ -522,10 +523,66 @@
     }
   }
 
+  async function importZip(file) {
+    const button = document.querySelector('[data-action="import-zip"]');
+    const original = button?.textContent || '导入 ZIP';
+    if (button) {
+      button.disabled = true;
+      button.textContent = '上传中 0%';
+    }
+    await new Promise((resolve) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', '/api/snapshots/import?overwrite=1');
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable && button) {
+          button.textContent = `上传中 ${Math.round((event.loaded / event.total) * 100)}%`;
+        }
+      };
+      xhr.onload = async () => {
+        let data = {};
+        try { data = JSON.parse(xhr.responseText); } catch (error) { /* ignore */ }
+        if (xhr.status >= 200 && xhr.status < 300) {
+          toast(`导入完成：${data.meta?.name || data.mid || ''}`);
+          try {
+            await loadMeta();
+          } catch (error) {
+            toast(error.message || '刷新镜像列表失败');
+          }
+          if (button) {
+            button.disabled = false;
+            button.textContent = original;
+          }
+        } else {
+          toast(data.error || `导入失败（${xhr.status}）`);
+          if (button) {
+            button.disabled = false;
+            button.textContent = original;
+          }
+        }
+        resolve();
+      };
+      xhr.onerror = () => {
+        toast('导入失败：网络错误');
+        if (button) {
+          button.disabled = false;
+          button.textContent = original;
+        }
+        resolve();
+      };
+      const form = new FormData();
+      form.append('file', file);
+      xhr.send(form);
+    });
+  }
+
   document.addEventListener('click', async (event) => {
     const target = event.target instanceof Element ? event.target.closest('[data-action]') : null;
     if (!target) return;
     const action = target.dataset.action;
+    if (action === 'import-zip') {
+      zipInput?.click();
+      return;
+    }
     if (action === 'use-example') {
       if (uidInput) {
         uidInput.value = '3546834857363876';
@@ -574,6 +631,22 @@
 
   uidInput?.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') startCrawl();
+  });
+
+  zipInput?.addEventListener('change', async () => {
+    const file = zipInput.files?.[0];
+    zipInput.value = '';
+    if (!file) return;
+    if (!/\.zip$/i.test(file.name)) {
+      toast('请选择 .zip 文件');
+      return;
+    }
+    if (file.size > 4 * 1024 * 1024 * 1024) {
+      toast('ZIP 文件超过 4GB 上限');
+      return;
+    }
+    if (!confirm('导入 ZIP 会覆盖同 UID 的现有镜像。继续导入吗？')) return;
+    await importZip(file);
   });
 
   loadMeta().catch((error) => {

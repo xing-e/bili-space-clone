@@ -1,13 +1,16 @@
 import express from 'express';
 import QRCode from 'qrcode';
 import archiver from 'archiver';
+import multer from 'multer';
+import AdmZip from 'adm-zip';
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { BUILDS_DIR, DATA_DIR, HOST, MIRRORS_DIR, PORT, PUBLIC_DIR, UA } from './src/config.js';
 import { BiliClient } from './src/bili.js';
 import { CrawlJob } from './src/crawl.js';
 import { detectFfmpeg } from './src/media.js';
-import { ensureDir, readJson, sleep } from './src/util.js';
+import { directorySize, ensureDir, readJson, sleep, writeJson } from './src/util.js';
 
 const app = express();
 const jobs = new Map();
@@ -23,6 +26,36 @@ app.use('/mirror', express.static(MIRRORS_DIR, { index: 'index.html', extensions
 await ensureDir(DATA_DIR);
 await ensureDir(MIRRORS_DIR);
 await ensureDir(BUILDS_DIR);
+const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
+const IMPORT_DIR = path.join(DATA_DIR, 'imports');
+await ensureDir(UPLOAD_DIR);
+await ensureDir(IMPORT_DIR);
+
+const upload = multer({
+  storage: multer.diskStorage({
+    destination: (req, file, callback) => callback(null, UPLOAD_DIR),
+    filename: (req, file, callback) => callback(null, `${Date.now()}-${crypto.randomUUID()}.zip`),
+  }),
+  limits: { fileSize: 4 * 1024 * 1024 * 1024, files: 1 },
+  fileFilter: (req, file, callback) => {
+    if (!/\.zip$/i.test(file.originalname || '')) {
+      const error = new Error('只支持导入 .zip 文件');
+      error.code = 'INVALID_ZIP';
+      return callback(error);
+    }
+    callback(null, true);
+  },
+});
+
+function validateZipEntry(entry) {
+  const rawName = String(entry.entryName || '');
+  const name = rawName.replace(/\\/g, '/');
+  if (!name || name.includes('\0') || name.startsWith('/') || /^[a-zA-Z]:/.test(name)) return false;
+  if (name.split('/').includes('..')) return false;
+  const unixMode = (Number(entry.attr) >>> 16) & 0o170000;
+  if (unixMode === 0o120000) return false;
+  return true;
+}
 
 const client = await BiliClient.load();
 try {
@@ -323,6 +356,105 @@ app.get('/api/snapshots', async (req, res) => {
   }
 });
 
+app.post('/api/snapshots/import', upload.single('file'), async (req, res) => {
+  let workDir = null;
+  const zipPath = req.file?.path;
+  try {
+    if (!req.file) return res.status(400).json({ error: '请选择一个 ZIP 文件' });
+    workDir = path.join(IMPORT_DIR, crypto.randomUUID());
+    await ensureDir(workDir);
+    const zip = new AdmZip(zipPath);
+    const entries = zip.getEntries();
+    if (!entries.length) throw new Error('ZIP 文件为空');
+    if (entries.length > 50000) throw new Error('ZIP 内文件数量过多');
+    let totalSize = 0;
+    for (const entry of entries) {
+      if (!validateZipEntry(entry)) throw new Error('ZIP 包含不安全的路径或符号链接，已拒绝导入');
+      totalSize += Number(entry.header?.size || 0);
+      if (totalSize > 12 * 1024 * 1024 * 1024) throw new Error('ZIP 解压后体积超过 12GB 限制');
+    }
+    zip.extractAllTo(workDir, true);
+
+    let sourceDir = workDir;
+    try {
+      await fs.access(path.join(workDir, 'meta.json'));
+    } catch {
+      const children = await fs.readdir(workDir, { withFileTypes: true });
+      const dirs = children.filter((item) => item.isDirectory() && !item.name.startsWith('__MACOSX') && !item.name.startsWith('.'));
+      if (dirs.length === 1) {
+        const candidate = path.join(workDir, dirs[0].name);
+        try {
+          await fs.access(path.join(candidate, 'meta.json'));
+          sourceDir = candidate;
+        } catch {
+          // 保持 sourceDir = workDir，由下面的校验给出明确错误
+        }
+      }
+    }
+
+    for (const file of ['index.html', 'data.js', 'meta.json']) {
+      try {
+        await fs.access(path.join(sourceDir, file));
+      } catch {
+        throw new Error(`ZIP 不是有效的离线镜像：缺少 ${file}`);
+      }
+    }
+    const meta = await readJson(path.join(sourceDir, 'meta.json'), null);
+    if (!meta || !safeMid(meta.mid)) throw new Error('ZIP 中的 meta.json 缺少有效的 UID');
+    const mid = String(meta.mid);
+    const dataJs = await fs.readFile(path.join(sourceDir, 'data.js'), 'utf8');
+    if (!dataJs.includes('window.__SNAPSHOT__')) throw new Error('ZIP 中的 data.js 不是有效的离线镜像数据');
+    if (activeJobId && jobs.get(activeJobId)?.mid === mid) {
+      return res.status(409).json({ error: '该 UID 正在复刻中，无法导入覆盖' });
+    }
+
+    const target = path.join(MIRRORS_DIR, mid);
+    let exists = false;
+    try {
+      await fs.access(target);
+      exists = true;
+    } catch {
+      exists = false;
+    }
+    if (exists && req.query.overwrite !== '1') {
+      return res.status(409).json({
+        error: '目标 UID 已存在镜像，请确认覆盖后再导入',
+        existing: true,
+        mid,
+        name: meta.name || '',
+      });
+    }
+
+    let backup = null;
+    if (exists) {
+      backup = `${target}.bak-${Date.now()}`;
+      try {
+        await fs.rename(target, backup);
+      } catch {
+        backup = null;
+        await fs.rm(target, { recursive: true, force: true }).catch(() => {});
+      }
+    }
+    try {
+      await fs.rename(sourceDir, target);
+    } catch (error) {
+      if (backup) await fs.rename(backup, target).catch(() => {});
+      throw error;
+    }
+    if (backup) await fs.rm(backup, { recursive: true, force: true }).catch(() => {});
+
+    const importedMeta = { ...meta, mid, mirrorPath: `/mirror/${mid}/` };
+    importedMeta.sizeBytes = await directorySize(target);
+    await writeJson(path.join(target, 'meta.json'), importedMeta);
+    res.json({ ok: true, mid, meta: importedMeta, mirrorPath: `/mirror/${mid}/` });
+  } catch (error) {
+    res.status(400).json({ error: error.message || '导入失败' });
+  } finally {
+    if (zipPath) await fs.rm(zipPath, { force: true }).catch(() => {});
+    if (workDir) await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
 app.get('/api/snapshots/:mid', async (req, res) => {
   const mid = String(req.params.mid || '');
   if (!safeMid(mid)) return res.status(400).json({ error: 'UID 不合法' });
@@ -372,8 +504,14 @@ app.use((req, res) => {
 });
 
 app.use((error, req, res, next) => {
-  console.error('服务器错误：', error);
   if (res.headersSent) return next(error);
+  if (error?.code === 'LIMIT_FILE_SIZE') {
+    return res.status(400).json({ error: 'ZIP 文件过大（最大 4GB）' });
+  }
+  if (error?.code === 'INVALID_ZIP' || error?.code === 'LIMIT_FILE_COUNT' || error?.code === 'LIMIT_UNEXPECTED_FILE') {
+    return res.status(400).json({ error: error.message || '上传文件不符合要求' });
+  }
+  console.error('服务器错误：', error);
   res.status(500).json({ error: error.message || '服务器内部错误' });
 });
 

@@ -20,8 +20,10 @@
   "license": "MIT",
   "dependencies": {
     "@ffmpeg-installer/ffmpeg": "^1.1.0",
+    "adm-zip": "^0.7.2",
     "archiver": "^7.0.1",
     "express": "^5.1.0",
+    "multer": "^2.5.0",
     "qrcode": "^1.5.4",
     "sharp": "^0.35.6"
   },
