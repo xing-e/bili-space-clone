@@ -9,8 +9,10 @@
     qr: null,
     qrTimer: null,
     qrStatus: { text: '', cls: '' },
-    job: null,
-    jobTimer: null,
+    jobs: [],
+    jobsTimer: null,
+    jobsRefreshing: false,
+    maxConcurrentJobs: 2,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -226,11 +228,16 @@
     if (!state.qrTimer) startQr();
   }
 
+  function activeJobCount() {
+    return (state.jobs || []).filter((job) => ['running', 'queued'].includes(job.status)).length;
+  }
+
   function renderCrawlHint() {
     const hint = $('crawl-hint');
     if (!hint) return;
-    if (state.job && ['running', 'queued'].includes(state.job.status)) {
-      hint.textContent = '复刻任务正在运行，完成后可在下方打开离线镜像。';
+    const active = activeJobCount();
+    if (active > 0) {
+      hint.textContent = `当前有 ${active} 个复刻任务正在运行或排队；输入其他 UID 可继续添加，同一 UID 不会重复启动。`;
       hint.className = 'hint';
     } else if (state.loggedIn) {
       hint.textContent = '已登录：将使用你的账号身份抓取，数据更完整。';
@@ -246,11 +253,15 @@
 
   function updateCrawlAvailability() {
     if (!startBtn) return;
-    const running = Boolean(state.job && ['running', 'queued'].includes(state.job.status));
-    startBtn.disabled = running || (!state.loggedIn && !state.guest);
-    if (running) startBtn.textContent = '正在复刻…';
-    else if (!state.loggedIn && !state.guest) startBtn.textContent = '请先登录或使用游客模式';
-    else if (state.guest && !state.loggedIn) startBtn.textContent = '游客模式开始复刻';
+    const active = activeJobCount();
+    if (!state.loggedIn && !state.guest) {
+      startBtn.disabled = true;
+      startBtn.textContent = '请先登录或使用游客模式';
+      return;
+    }
+    startBtn.disabled = false;
+    if (state.guest && !state.loggedIn) startBtn.textContent = '游客模式开始复刻';
+    else if (active > 0) startBtn.textContent = '再添加一个克隆任务';
     else startBtn.textContent = '开始复刻';
   }
 
@@ -263,7 +274,7 @@
     if (commentMode === 'hot') commentLimit = Math.min(100, commentLimit || 100);
     return {
       cacheVideos: Boolean($('opt-cache-videos')?.checked),
-      quality: Number($('opt-quality')?.value || 64),
+      quality: Number($('opt-quality')?.value || 80),
       commentMode,
       commentLimit,
       fullReplies: true,
@@ -287,10 +298,6 @@
       toast('请先扫码登录，或使用游客模式');
       return;
     }
-    if (state.job && ['running', 'queued'].includes(state.job.status)) {
-      toast('已有任务正在运行');
-      return;
-    }
     startBtn.disabled = true;
     startBtn.textContent = '正在创建任务…';
     try {
@@ -298,15 +305,21 @@
         method: 'POST',
         body: JSON.stringify({ mid, resume, ...getOptions() }),
       });
-      state.job = data.job;
-      showProgress(true);
-      pollJob(data.jobId);
+      state.jobs = [data.job, ...(state.jobs || []).filter((job) => job.id !== data.job.id)];
+      renderJobs();
+      progressPanel?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      ensureJobPolling();
+      refreshJobs();
+      toast(resume ? '已加入继续复刻任务' : '已加入复刻任务');
     } catch (error) {
-      if (error.status === 409 && error.data?.job) {
-        state.job = error.data.job;
-        showProgress(true);
-        pollJob(state.job.id);
-        toast('已有任务正在运行，已切换到该任务');
+      if (error.status === 409) {
+        toast(error.message || '该 UID 已有任务正在运行或排队中');
+        if (error.data?.job) {
+          state.jobs = [error.data.job, ...(state.jobs || []).filter((job) => job.id !== error.data.job.id)];
+          renderJobs();
+          progressPanel?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+        ensureJobPolling();
       } else if (error.status === 401) {
         toast('请先扫码登录，或使用游客模式');
       } else {
@@ -314,138 +327,136 @@
       }
     } finally {
       updateCrawlAvailability();
+      renderCrawlHint();
     }
   }
 
-  function stopJobPoll() {
-    if (state.jobTimer) {
-      clearTimeout(state.jobTimer);
-      state.jobTimer = null;
+  function stopJobPolling() {
+    if (state.jobsTimer) {
+      clearInterval(state.jobsTimer);
+      state.jobsTimer = null;
     }
   }
 
-  function renderProgress(job) {
-    if (!job) return;
-    const statusMap = {
+  function ensureJobPolling() {
+    if (state.jobsTimer) return;
+    state.jobsTimer = setInterval(refreshJobs, 1000);
+  }
+
+  function statusInfo(job) {
+    const map = {
       queued: { text: '排队中', cls: 'pill-soft' },
       running: { text: '运行中', cls: 'pill-pink' },
       complete: { text: '已完成', cls: 'pill-green' },
       error: { text: '失败', cls: 'pill-warn' },
       cancelled: { text: '已取消', cls: 'pill-soft' },
     };
-    const st = statusMap[job.status] || statusMap.queued;
-    const title = job.status === 'complete' ? (job.resume ? '增量复刻完成' : '复刻完成') : job.status === 'error' ? (job.resume ? '继续复刻失败' : '复刻失败') : job.status === 'cancelled' ? '任务已取消' : `${job.resume ? '正在继续复刻' : '正在复刻'} UID ${job.mid}`;
-    const titleEl = $('progress-title');
-    if (titleEl) titleEl.textContent = title;
-    const statusEl = $('progress-status');
-    if (statusEl) {
-      statusEl.textContent = st.text;
-      statusEl.className = 'pill ' + st.cls;
-    }
+    return map[job.status] || map.queued;
+  }
+
+  function renderJobCard(job) {
+    const st = statusInfo(job);
     const pct = Math.max(0, Math.min(100, Number(job.progress) || 0));
     const pctText = pct.toFixed(2);
-    const bar = $('progress-bar');
-    if (bar) bar.style.width = pctText + '%';
-    const percent = $('progress-percent');
-    if (percent) percent.textContent = pctText + '%';
-    const message = $('progress-message');
-    if (message) message.textContent = job.message || '';
-    const liveEl = $('progress-live');
-    if (liveEl) {
-      if (job.livePath && ['running', 'queued'].includes(job.status)) {
-        liveEl.classList.remove('hidden');
-        liveEl.innerHTML = `<a class="btn btn-sm btn-blue" href="${esc(job.livePath)}?live=1" target="_blank" rel="noopener">边抓边看</a><span class="hint">镜像会随抓取进度更新，刷新页面即可查看最新内容。</span>`;
-      } else {
-        liveEl.classList.add('hidden');
-        liveEl.innerHTML = '';
-      }
-    }
-    const countsEl = $('progress-counts');
-    if (countsEl) {
-      const c = job.counts || {};
-      const cards = [
-        { label: '投稿', value: c.videos || 0 },
-        { label: '动态', value: c.dynamics || 0 },
-        { label: '专栏', value: c.articles || 0 },
-        { label: '评论', value: c.comments || 0 },
-        { label: '缓存视频', value: c.cachedVideos || 0, cls: 'hot' },
-        { label: '首帧截图', value: c.frames || 0 },
-        { label: '弹幕', value: c.danmaku || 0 },
-        { label: '图片资源', value: c.assets || 0 },
-        { label: '失败项', value: c.failures || 0, cls: c.failures ? 'warn' : '' },
-      ];
-      countsEl.innerHTML = cards.map((card) => `<div class="count-card ${card.cls || ''}"><b>${formatCount(card.value)}</b><span>${card.label}</span></div>`).join('');
-    }
-    const logsEl = $('progress-logs');
-    if (logsEl) {
-      const logs = (job.logs || []).slice(-8);
-      logsEl.innerHTML = logs.length
-        ? logs.map((entry) => `<div class="${esc(entry.level || 'info')}"><time>${esc(formatClock(entry.time))}</time><span>${esc(entry.message)}</span></div>`).join('')
-        : '<div><time>--:--:--</time><span>等待日志…</span></div>';
-      logsEl.scrollTop = logsEl.scrollHeight;
-    }
-    const resultEl = $('progress-result');
-    if (resultEl) {
-      if (job.status === 'complete' && job.result) {
-        const meta = job.result.meta || {};
-        resultEl.classList.remove('hidden');
-        resultEl.innerHTML = `<div><strong>离线镜像已生成</strong><small>${esc(meta.name || '')} · ${esc(formatBytes(meta.sizeBytes || 0))} · ${esc(formatDate(meta.capturedAt))}</small></div>
-          <a class="btn btn-primary btn-sm" href="${esc(job.result.path || ('/mirror/' + job.mid + '/'))}" target="_blank" rel="noopener">打开离线镜像</a>
-          <a class="btn btn-sm" href="/api/snapshots/${esc(job.mid)}/zip">下载 ZIP</a>`;
-      } else {
-        resultEl.classList.add('hidden');
-        resultEl.innerHTML = '';
-      }
-    }
-    const cancelBtn = $('cancel-job');
-    if (cancelBtn) cancelBtn.disabled = !['running', 'queued'].includes(job.status);
+    const active = ['running', 'queued'].includes(job.status);
+    const title = job.status === 'complete'
+      ? (job.resume ? '增量复刻完成' : '复刻完成')
+      : job.status === 'error'
+        ? (job.resume ? '继续复刻失败' : '复刻失败')
+        : job.status === 'cancelled'
+          ? '任务已取消'
+          : `${job.resume ? '继续复刻' : '复刻'} UID ${job.mid}`;
+    const c = job.counts || {};
+    const cards = [
+      { label: '投稿', value: c.videos || 0 },
+      { label: '动态', value: c.dynamics || 0 },
+      { label: '专栏', value: c.articles || 0 },
+      { label: '评论', value: c.comments || 0 },
+      { label: '缓存视频', value: c.cachedVideos || 0, cls: 'hot' },
+      { label: '首帧截图', value: c.frames || 0 },
+      { label: '弹幕', value: c.danmaku || 0 },
+      { label: '图片资源', value: c.assets || 0 },
+      { label: '失败项', value: c.failures || 0, cls: c.failures ? 'warn' : '' },
+    ];
+    const logs = (job.logs || []).slice(-8);
+    const live = active && job.livePath
+      ? `<div class="progress-live"><a class="btn btn-sm btn-blue" href="${esc(job.livePath)}?live=1" target="_blank" rel="noopener">边抓边看</a><span class="hint">镜像会随抓取进度更新，刷新页面即可查看最新内容。</span></div>`
+      : '';
+    const result = job.status === 'complete' && job.result
+      ? `<div class="progress-result"><div><strong>离线镜像已生成</strong><small>${esc(job.result.meta?.name || '')} · ${esc(formatBytes(job.result.meta?.sizeBytes || 0))} · ${esc(formatDate(job.result.meta?.capturedAt))}</small></div><a class="btn btn-primary btn-sm" href="${esc(job.result.path || ('/mirror/' + job.mid + '/'))}" target="_blank" rel="noopener">打开离线镜像</a><a class="btn btn-sm" href="/api/snapshots/${esc(job.mid)}/zip">下载 ZIP</a></div>`
+      : '';
+    const cancelDisabled = active ? '' : ' disabled';
+    return `<article class="job-card" data-job-id="${esc(job.id)}">
+      <div class="job-card-head">
+        <div><div class="job-card-title">${esc(title)}</div><div class="job-card-sub">UID ${esc(job.mid)} · ${job.resume ? '继续复刻' : '全量复刻'}</div></div>
+        <div class="job-card-actions">
+          <span class="pill ${st.cls}">${st.text}</span>
+          <button class="btn btn-sm btn-danger" type="button" data-action="cancel-job" data-job-id="${esc(job.id)}"${cancelDisabled}>取消任务</button>
+        </div>
+      </div>
+      <div class="progress-stage"><span>${esc(job.message || '')}</span><b>${pctText}%</b></div>
+      <div class="progress-track"><div class="progress-bar" style="width:${pctText}%"></div></div>
+      ${live}
+      <div class="count-grid">${cards.map((card) => `<div class="count-card ${card.cls || ''}"><b>${formatCount(card.value)}</b><span>${card.label}</span></div>`).join('')}</div>
+      <div class="job-logs">${logs.length ? logs.map((entry) => `<div class="${esc(entry.level || 'info')}"><time>${esc(formatClock(entry.time))}</time><span>${esc(entry.message)}</span></div>`).join('') : '<div><time>--:--:--</time><span>等待日志…</span></div>'}</div>
+      ${result}
+    </article>`;
   }
 
-  function showProgress(scroll) {
+  function renderJobs() {
     if (!progressPanel) return;
+    const jobs = state.jobs || [];
+    if (!jobs.length) {
+      progressPanel.classList.add('hidden');
+      return;
+    }
     progressPanel.classList.remove('hidden');
-    renderProgress(state.job);
-    if (scroll) {
-      progressPanel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const active = activeJobCount();
+    const summary = $('job-summary');
+    if (summary) summary.textContent = active > 0 ? `${active} 个进行中 / ${jobs.length} 个任务` : `${jobs.length} 个任务`;
+    const list = $('jobs-list');
+    if (list) list.innerHTML = jobs.map(renderJobCard).join('');
+  }
+
+  async function refreshJobs() {
+    if (state.jobsRefreshing) return;
+    state.jobsRefreshing = true;
+    try {
+      const data = await api('/api/jobs');
+      const previous = new Map((state.jobs || []).map((job) => [job.id, job.status]));
+      state.jobs = data.jobs || [];
+      state.maxConcurrentJobs = data.maxConcurrentJobs || state.maxConcurrentJobs;
+      renderJobs();
+      updateCrawlAvailability();
+      renderCrawlHint();
+      const completed = state.jobs.filter((job) => ['complete', 'error', 'cancelled'].includes(job.status) && !['complete', 'error', 'cancelled'].includes(previous.get(job.id)));
+      if (completed.length) {
+        const completeCount = completed.filter((job) => job.status === 'complete').length;
+        if (completeCount) toast(completeCount > 1 ? `${completeCount} 个复刻任务完成` : '复刻完成，离线镜像已生成');
+        const failed = completed.find((job) => job.status === 'error');
+        if (failed) toast(`复刻失败：${failed.error || '未知错误'}`);
+        await loadMeta();
+      }
+      if ((state.jobs || []).some((job) => ['running', 'queued'].includes(job.status))) ensureJobPolling();
+      else stopJobPolling();
+    } catch (error) {
+      if ((state.jobs || []).some((job) => ['running', 'queued'].includes(job.status))) ensureJobPolling();
+      else stopJobPolling();
+    } finally {
+      state.jobsRefreshing = false;
     }
   }
 
-  async function pollJob(jobId) {
-    stopJobPoll();
-    const tick = async () => {
-      try {
-        const job = await api('/api/jobs/' + encodeURIComponent(jobId));
-        state.job = job;
-        showProgress(false);
-        if (['complete', 'error', 'cancelled'].includes(job.status)) {
-          stopJobPoll();
-          updateCrawlAvailability();
-          renderCrawlHint();
-          if (job.status === 'complete') {
-            toast('复刻完成，离线镜像已生成');
-            await loadMeta();
-          } else if (job.status === 'error') {
-            toast('复刻失败：' + (job.error || '未知错误'));
-          }
-          return;
-        }
-        state.jobTimer = setTimeout(tick, 800);
-      } catch (error) {
-        state.jobTimer = setTimeout(tick, 2000);
-      }
-    };
-    tick();
-  }
-
-  async function cancelJob() {
-    if (!state.job || !['running', 'queued'].includes(state.job.status)) return;
+  async function cancelJob(jobId) {
+    if (!jobId) return;
     try {
-      const data = await api('/api/jobs/' + encodeURIComponent(state.job.id) + '/cancel', { method: 'POST' });
+      const data = await api('/api/jobs/' + encodeURIComponent(jobId) + '/cancel', { method: 'POST' });
       if (data.job) {
-        state.job = data.job;
-        renderProgress(state.job);
+        state.jobs = (state.jobs || []).map((job) => job.id === data.job.id ? data.job : job);
+        renderJobs();
       }
-      toast('已请求取消任务');
+      toast(data.ok ? '已请求取消任务' : (data.message || '任务已结束'));
+      await refreshJobs();
     } catch (error) {
       toast(error.message || '取消失败');
     }
@@ -500,18 +511,17 @@
     renderCrawlHint();
     updateCrawlAvailability();
     renderSnapshots(data.snapshots || []);
-    if (data.activeJob) {
-      state.job = data.activeJob;
-      showProgress(false);
-      pollJob(data.activeJob.id);
-    }
+    state.jobs = data.jobs || data.activeJobs || [];
+    state.maxConcurrentJobs = data.maxConcurrentJobs || state.maxConcurrentJobs;
+    renderJobs();
+    if (activeJobCount() > 0) ensureJobPolling();
+    else stopJobPolling();
   }
 
   async function logout() {
     try {
       await api('/api/auth/logout', { method: 'POST' });
       stopQr();
-      stopJobPoll();
       state.loggedIn = false;
       state.guest = false;
       state.meta = null;
@@ -641,7 +651,7 @@
       return;
     }
     if (action === 'cancel-job') {
-      cancelJob();
+      cancelJob(target.dataset.jobId || '');
       return;
     }
     if (action === 'delete-snapshot') {

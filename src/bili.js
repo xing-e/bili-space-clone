@@ -44,6 +44,7 @@ export class BiliClient {
     this.lastRequestAt = 0;
     this.cooldownUntil = 0;
     this.requestGapMs = Number(process.env.BILI_REQUEST_GAP_MS || 420);
+    this.turnQueue = Promise.resolve();
   }
 
   static async load() {
@@ -161,10 +162,14 @@ export class BiliClient {
   }
 
   async waitTurn() {
-    const now = Date.now();
-    const wait = Math.max(this.cooldownUntil - now, this.lastRequestAt + this.requestGapMs - now, 0);
-    if (wait > 0) await sleep(wait);
-    this.lastRequestAt = Date.now();
+    const run = this.turnQueue.then(async () => {
+      const now = Date.now();
+      const wait = Math.max(this.cooldownUntil - now, this.lastRequestAt + this.requestGapMs - now, 0);
+      if (wait > 0) await sleep(wait);
+      this.lastRequestAt = Date.now();
+    });
+    this.turnQueue = run.catch(() => {});
+    return run;
   }
 
   async getNav(useCookie = true) {

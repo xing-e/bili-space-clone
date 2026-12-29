@@ -249,3 +249,21 @@ code { padding: 1px 6px; border-radius: 6px; background: #f1f2f4; color: #4a5058
 .progress-live { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
 .progress-live .hint { margin-top: 0; }
 @media (max-width: 640px) { .progress-live { align-items: flex-start; } }
+
+.jobs-list { display: flex; flex-direction: column; gap: 14px; margin-top: 16px; }
+.job-card { padding: 16px; border-radius: 14px; border: 1px solid #eef0f2; background: #fbfcfd; }
+.job-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.job-card-title { font-size: 15px; font-weight: 800; line-height: 1.4; }
+.job-card-sub { margin-top: 2px; color: var(--muted); font-size: 11px; }
+.job-card-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.job-card .progress-stage { margin-top: 12px; }
+.job-card .count-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); margin-top: 12px; }
+.job-card .job-logs { max-height: 110px; }
+.job-card .progress-live { margin-top: 8px; }
+.job-card .progress-result { margin-top: 12px; }
+.job-card .progress-result:empty { display: none; }
+@media (max-width: 640px) {
+  .job-card { padding: 13px; }
+  .job-card .count-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .job-card-actions { width: 100%; }
+}

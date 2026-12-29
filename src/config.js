@@ -32,6 +32,9 @@ export const QUALITY_LABELS = {
   112: '1080P+',
   116: '1080P60',
   120: '4K',
+  125: 'HDR',
+  126: '杜比视界',
+  127: '最高',
 };
 
 export const FEATURES =

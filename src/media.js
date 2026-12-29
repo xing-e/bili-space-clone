@@ -32,7 +32,7 @@ function qualityName(id) {
 function selectDashStreams(data, qn) {
   const videos = (data?.dash?.video || []).filter((item) => item.baseUrl || item.base_url);
   if (!videos.length) return null;
-  const desired = Number(qn) || 64;
+  const desired = Number(qn) || 80;
   const byCodec = (codec) => videos.filter((item) => Number(item.codecid) === codec);
   let candidates = byCodec(7);
   if (!candidates.length) candidates = byCodec(12);

@@ -81,10 +81,11 @@
             <i class="switch"></i>
           </label>
           <label class="field-inline"><span>视频画质</span>
-            <select id="opt-quality" class="select">
+            <select id="opt-quality" class="select" title="默认 1080P；选择“最高”会自动取每个视频的最高可用画质">
               <option value="32">480P</option>
-              <option value="64" selected>720P</option>
-              <option value="80">1080P</option>
+              <option value="64">720P</option>
+              <option value="80" selected>1080P（默认）</option>
+              <option value="127">最高（自动）</option>
             </select>
           </label>
         </div>
@@ -122,20 +123,14 @@
     <section id="progress-panel" class="card progress-panel hidden">
       <div class="progress-head">
         <div>
-          <div class="card-kicker">LIVE JOB</div>
-          <h2 id="progress-title">正在复刻</h2>
+          <div class="card-kicker">LIVE JOBS</div>
+          <h2>复刻任务</h2>
         </div>
         <div class="progress-actions">
-          <span id="progress-status" class="pill">准备中</span>
-          <button id="cancel-job" class="btn btn-sm btn-danger" type="button" data-action="cancel-job">取消任务</button>
+          <span id="job-summary" class="pill">0 个任务</span>
         </div>
       </div>
-      <div class="progress-stage"><span id="progress-message">等待开始…</span><b id="progress-percent">0%</b></div>
-      <div class="progress-track"><div id="progress-bar" class="progress-bar" style="width:0%"></div></div>
-      <div id="progress-live" class="progress-live hidden"></div>
-      <div id="progress-counts" class="count-grid"></div>
-      <div id="progress-logs" class="job-logs"></div>
-      <div id="progress-result" class="progress-result hidden"></div>
+      <div id="jobs-list" class="jobs-list"></div>
     </section>
 
     <section class="library">

@@ -15,7 +15,9 @@ import { directorySize, ensureDir, readJson, sleep, writeJson } from './src/util
 
 const app = express();
 const jobs = new Map();
-let activeJobId = null;
+const runningJobs = new Map();
+const jobQueue = [];
+const MAX_CONCURRENT_JOBS = Math.max(1, Number(process.env.MAX_CONCURRENT_JOBS || 2));
 const qrSessions = new Map();
 let authCheckedAt = 0;
 
@@ -132,11 +134,82 @@ function summarizeJob(job) {
     finishedAt: job.state.finishedAt,
     error: job.state.error,
     result: job.state.result,
+    resume: Boolean(job.state.resume),
+    livePath: job.state.livePath || null,
+    liveUpdatedAt: job.state.liveUpdatedAt || null,
+    logs: (job.state.logs || []).slice(-8),
   };
 }
 
+function isJobActive(job) {
+  return Boolean(job && (job.state.status === 'running' || job.state.status === 'queued'));
+}
+
+function findActiveJobByMid(mid) {
+  const target = String(mid);
+  return [...jobs.values()].find((job) => job.mid === target && isJobActive(job)) || null;
+}
+
+function activeJobList() {
+  const list = [...runningJobs.values()];
+  for (const id of jobQueue) {
+    const job = jobs.get(id);
+    if (job && job.state.status === 'queued') list.push(job);
+  }
+  return list;
+}
+
+function listJobs(limit = 12) {
+  return [...jobs.values()]
+    .sort((a, b) => {
+      const aActive = isJobActive(a) ? 0 : 1;
+      const bActive = isJobActive(b) ? 0 : 1;
+      if (aActive !== bActive) return aActive - bActive;
+      return b.state.startedAt - a.state.startedAt;
+    })
+    .slice(0, limit)
+    .map(summarizeJob);
+}
+
+function startQueuedJob(job) {
+  if (!job || job.state.status !== 'queued') return;
+  const index = jobQueue.indexOf(job.id);
+  if (index >= 0) jobQueue.splice(index, 1);
+  runningJobs.set(job.id, job);
+  job
+    .run()
+    .catch((error) => {
+      console.error('任务未捕获异常：', error);
+    })
+    .finally(() => {
+      runningJobs.delete(job.id);
+      pumpJobQueue();
+    });
+}
+
+function pumpJobQueue() {
+  while (runningJobs.size < MAX_CONCURRENT_JOBS && jobQueue.length) {
+    const id = jobQueue.shift();
+    const job = jobs.get(id);
+    if (!job || job.state.status !== 'queued') continue;
+    startQueuedJob(job);
+  }
+}
+
+function enqueueJob(job) {
+  if (runningJobs.size < MAX_CONCURRENT_JOBS) {
+    startQueuedJob(job);
+  } else {
+    job.state.status = 'queued';
+    job.state.message = `排队中，等待空闲槽位（最多同时 ${MAX_CONCURRENT_JOBS} 个任务）`;
+    job.state.updatedAt = Date.now();
+    jobQueue.push(job.id);
+  }
+}
+
 function cleanOptions(body = {}) {
-  const quality = [32, 64, 80].includes(Number(body.quality)) ? Number(body.quality) : 64;
+  const qualityValue = Number(body.quality);
+  const quality = qualityValue === 127 ? 127 : ([32, 64, 80, 112, 116, 120].includes(qualityValue) ? qualityValue : 80);
   const commentMode = ['all', 'hot', 'none'].includes(body.commentMode) ? body.commentMode : 'all';
   let commentLimit = Number(body.commentLimit);
   if (!Number.isFinite(commentLimit) || commentLimit < 0) commentLimit = 2000;
@@ -170,19 +243,20 @@ app.get('/api/health', (req, res) => {
 app.get('/api/meta', async (req, res) => {
   try {
     const user = await checkAuth();
-    const activeJob = activeJobId ? jobs.get(activeJobId) : null;
+    const activeJobs = activeJobList().map(summarizeJob);
     const snapshots = await listSnapshots();
-    const recentJobs = [...jobs.values()]
-      .sort((a, b) => b.state.startedAt - a.state.startedAt)
-      .slice(0, 8)
-      .map(summarizeJob);
+    const recentJobs = listJobs(12);
     res.json({
       loggedIn: Boolean(user),
       user: user || null,
       guestAvailable: true,
       ffmpeg: detectFfmpeg(),
-      activeJob: activeJob ? activeJob.snapshot() : null,
+      activeJob: activeJobs[0] || null,
+      activeJobs,
       jobs: recentJobs,
+      maxConcurrentJobs: MAX_CONCURRENT_JOBS,
+      runningJobs: runningJobs.size,
+      queuedJobs: jobQueue.length,
       snapshots,
       version: '1.0.0',
     });
@@ -301,9 +375,12 @@ app.post('/api/crawl', async (req, res) => {
   try {
     const mid = String(req.body?.mid || '').trim();
     if (!safeMid(mid)) return res.status(400).json({ error: '请输入正确的 UID（纯数字）' });
-    if (activeJobId) {
-      const active = jobs.get(activeJobId);
-      return res.status(409).json({ error: '已有复刻任务正在运行', job: active?.snapshot() || null });
+    const sameUidJob = findActiveJobByMid(mid);
+    if (sameUidJob) {
+      return res.status(409).json({ error: '该 UID 已有任务正在运行或排队中', job: summarizeJob(sameUidJob) });
+    }
+    if (jobQueue.length >= 20) {
+      return res.status(429).json({ error: '排队任务过多，请等待已有任务完成' });
     }
     const user = await checkAuth();
     if (!user && !req.body?.guest) {
@@ -319,7 +396,6 @@ app.post('/api/crawl', async (req, res) => {
       job = new CrawlJob({ mid, options, client });
     }
     jobs.set(job.id, job);
-    activeJobId = job.id;
     if (jobs.size > 30) {
       const oldest = [...jobs.values()]
         .filter((item) => item.state.status !== 'running' && item.state.status !== 'queued')
@@ -327,18 +403,21 @@ app.post('/api/crawl', async (req, res) => {
         .slice(0, jobs.size - 30);
       for (const item of oldest) jobs.delete(item.id);
     }
-    job
-      .run()
-      .catch((error) => {
-        console.error('任务未捕获异常：', error);
-      })
-      .finally(() => {
-        if (activeJobId === job.id) activeJobId = null;
-      });
-    res.json({ jobId: job.id, job: job.snapshot() });
+    enqueueJob(job);
+    res.json({ jobId: job.id, job: summarizeJob(job) });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
+});
+
+app.get('/api/jobs', (req, res) => {
+  res.json({
+    jobs: listJobs(30),
+    activeJobs: activeJobList().map(summarizeJob),
+    maxConcurrentJobs: MAX_CONCURRENT_JOBS,
+    runningJobs: runningJobs.size,
+    queuedJobs: jobQueue.length,
+  });
 });
 
 app.get('/api/jobs/:id', (req, res) => {
@@ -350,11 +429,21 @@ app.get('/api/jobs/:id', (req, res) => {
 app.post('/api/jobs/:id/cancel', (req, res) => {
   const job = jobs.get(req.params.id);
   if (!job) return res.status(404).json({ error: '任务不存在' });
-  if (job.state.status !== 'running' && job.state.status !== 'queued') {
-    return res.json({ ok: false, job: job.snapshot(), message: '任务已经结束' });
+  if (job.state.status === 'queued') {
+    const index = jobQueue.indexOf(job.id);
+    if (index >= 0) jobQueue.splice(index, 1);
+    job.state.status = 'cancelled';
+    job.state.message = '已取消（排队中）';
+    job.state.error = '任务已取消';
+    job.state.finishedAt = Date.now();
+    job.state.updatedAt = Date.now();
+    return res.json({ ok: true, job: summarizeJob(job) });
+  }
+  if (job.state.status !== 'running') {
+    return res.json({ ok: false, job: summarizeJob(job), message: '任务已经结束' });
   }
   job.cancel();
-  res.json({ ok: true, job: job.snapshot() });
+  res.json({ ok: true, job: summarizeJob(job) });
 });
 
 app.get('/api/snapshots', async (req, res) => {
@@ -413,7 +502,7 @@ app.post('/api/snapshots/import', upload.single('file'), async (req, res) => {
     const mid = String(meta.mid);
     const dataJs = await fs.readFile(path.join(sourceDir, 'data.js'), 'utf8');
     if (!dataJs.includes('window.__SNAPSHOT__')) throw new Error('ZIP 中的 data.js 不是有效的离线镜像数据');
-    if (activeJobId && jobs.get(activeJobId)?.mid === mid) {
+    if (findActiveJobByMid(mid)) {
       return res.status(409).json({ error: '该 UID 正在复刻中，无法导入覆盖' });
     }
 
@@ -475,7 +564,7 @@ app.get('/api/snapshots/:mid', async (req, res) => {
 app.delete('/api/snapshots/:mid', async (req, res) => {
   const mid = String(req.params.mid || '');
   if (!safeMid(mid)) return res.status(400).json({ error: 'UID 不合法' });
-  if (activeJobId && jobs.get(activeJobId)?.mid === mid) {
+  if (findActiveJobByMid(mid)) {
     return res.status(409).json({ error: '该 UID 正在复刻中，无法删除' });
   }
   const dir = path.join(MIRRORS_DIR, mid);
