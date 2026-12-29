@@ -25,6 +25,18 @@ app.disable('x-powered-by');
 app.use(express.json({ limit: '1mb' }));
 app.use(express.static(PUBLIC_DIR));
 app.use('/mirror', express.static(MIRRORS_DIR, { index: 'index.html', extensions: ['html'] }));
+app.use('/live/:jobId', (req, res, next) => {
+  const job = jobs.get(req.params.jobId);
+  const dir = job?.buildDir;
+  if (!dir) return res.status(404).send('Live preview not available');
+  return express.static(dir, {
+    index: 'index.html',
+    extensions: ['html'],
+    etag: false,
+    lastModified: false,
+    setHeaders: (response) => response.setHeader('Cache-Control', 'no-store'),
+  })(req, res, next);
+});
 
 await ensureDir(DATA_DIR);
 await ensureDir(MIRRORS_DIR);

@@ -61,6 +61,7 @@ export class CrawlJob {
       error: null,
       result: null,
       options: this.options,
+      livePath: `/live/${this.id}/`,
     };
   }
 
@@ -106,6 +107,42 @@ export class CrawlJob {
     };
   }
 
+  async writeLiveSnapshot() {
+    const snapshot = this.liveSnapshot;
+    if (!snapshot) return;
+    const videos = snapshot.videos || [];
+    const dynamics = snapshot.dynamics || [];
+    const articles = snapshot.articles || [];
+    const collections = snapshot.collections || [];
+    if (snapshot.profile) recomputeProfileStats(snapshot.profile, videos, dynamics, articles);
+    const counts = this.state.counts;
+    snapshot.stats = {
+      videos: videos.length,
+      dynamics: dynamics.length,
+      articles: articles.length,
+      collections: collections.length,
+      comments: counts.comments,
+      cachedVideos: counts.cachedVideos,
+      frames: counts.frames,
+      danmaku: counts.danmaku,
+      assets: counts.assets,
+      failures: this.failures.length + (this.assets?.failures?.length || 0),
+      durationMs: Date.now() - this.state.startedAt,
+      assetFailures: this.assets?.failures?.length || 0,
+      videoBytes: videos.reduce((sum, video) => sum + (video.pages || []).reduce((inner, page) => inner + (page.media?.bytes || 0), 0), 0),
+    };
+    snapshot.updatedAt = new Date().toISOString();
+    snapshot.warnings = [...this.failures, ...(this.assets?.failures || []).map((item) => '图片下载失败：' + item.message)].slice(0, 50);
+    snapshot.source = {
+      mid: this.mid,
+      spaceUrl: `https://space.bilibili.com/${this.mid}`,
+      loggedIn: Boolean(this.client.user),
+      ffmpeg: detectFfmpeg(),
+    };
+    const dataJs = `window.__SNAPSHOT__ = ${JSON.stringify(snapshot)};\n`;
+    await fs.writeFile(path.join(this.buildDir, 'data.js'), dataJs, 'utf8');
+  }
+
   async run() {
     this.state.status = 'running';
     this.state.startedAt = Date.now();
@@ -121,6 +158,7 @@ export class CrawlJob {
       });
       await assets.init();
       this.assets = assets;
+      await fs.cp(VIEWER_DIR, this.buildDir, { recursive: true });
       const ffmpeg = detectFfmpeg();
       if (this.options.cacheVideos && !ffmpeg) {
         this.log('未检测到可用的 ffmpeg，将使用渐进式 MP4（通常最高 720P）缓存视频。', 'warn');
@@ -134,6 +172,33 @@ export class CrawlJob {
       const profile = await normalizeProfile({ info, relation, upstat, assets });
       this.profile = profile;
       this.log(`账号：${profile.name}（${profile.mid}），粉丝 ${profile.stats.follower}`);
+      this.liveSnapshot = {
+        schema: 1,
+        app: 'BiliSpace Clone',
+        appVersion: '1.0.8',
+        capturedAt: new Date().toISOString(),
+        mid: this.mid,
+        profile,
+        uploadBvids: [],
+        videos: [],
+        dynamics: [],
+        articles: [],
+        collections: [],
+        options: {
+          cacheVideos: Boolean(this.options.cacheVideos),
+          quality: Number(this.options.quality || 80),
+          commentMode: this.options.commentMode || 'all',
+          commentLimit: Number(this.options.commentLimit || 0),
+          fullReplies: this.options.fullReplies !== false,
+          includeDynamics: this.options.includeDynamics !== false,
+          includeArticles: this.options.includeArticles !== false,
+          includeCollections: this.options.includeCollections !== false,
+        },
+        stats: {},
+        warnings: [],
+        source: { mid: this.mid, spaceUrl: `https://space.bilibili.com/${this.mid}`, loggedIn: Boolean(this.client.user), ffmpeg: detectFfmpeg() },
+      };
+      await this.writeLiveSnapshot();
       this.setStage('profile', 5, `已读取 ${profile.name} 的资料`);
 
       const ctx = { assets, ownerMid: this.mid };
@@ -150,6 +215,10 @@ export class CrawlJob {
       });
       this.checkAbort();
       this.uploadBvids = videoList.list.map((item) => item.bvid).filter(Boolean);
+      if (this.liveSnapshot) {
+        this.liveSnapshot.uploadBvids = this.uploadBvids;
+        await this.writeLiveSnapshot();
+      }
       this.log(`投稿列表：${videoList.list.length} 个${videoList.total ? `（主页显示 ${videoList.total}）` : ''}`);
 
       let dynamicFeed = { items: [], total: 0 };
@@ -281,6 +350,10 @@ export class CrawlJob {
         });
         videos.push(video);
         this.state.counts.videos = videos.length;
+        if (this.liveSnapshot) {
+          this.liveSnapshot.videos = videos;
+          await this.writeLiveSnapshot();
+        }
         this.setStage('videos', 12 + ((index + 1) / totalVideos) * 50, `已处理投稿 ${index + 1}/${totalVideos}`);
         this.log(
           `投稿 ${index + 1}/${totalVideos}：${detail.title}（${pagesMedia.filter((m) => m.cached).length}/${pagesMedia.length} P 已缓存）`,
@@ -319,7 +392,15 @@ export class CrawlJob {
           dynamic.comments = emptyComments();
           dynamics.push(dynamic);
           this.state.counts.dynamics = dynamics.length;
+          if (this.liveSnapshot && ((index + 1) % 5 === 0 || index === totalDynamics - 1)) {
+            this.liveSnapshot.dynamics = dynamics;
+            await this.writeLiveSnapshot();
+          }
         }
+      }
+      if (this.liveSnapshot) {
+        this.liveSnapshot.dynamics = dynamics;
+        await this.writeLiveSnapshot();
       }
       this.state.counts.dynamics = dynamics.length;
       this.setStage('dynamics', 76, `动态处理完成：${dynamics.length} 条`);
@@ -342,6 +423,10 @@ export class CrawlJob {
           const article = await normalizeArticle({ listItem: item, detail, comments, assets });
           articles.push(article);
           this.state.counts.articles = articles.length;
+          if (this.liveSnapshot) {
+            this.liveSnapshot.articles = articles;
+            await this.writeLiveSnapshot();
+          }
         }
       }
       this.state.counts.articles = articles.length;
@@ -358,6 +443,10 @@ export class CrawlJob {
         if (collections.length) this.log(`合集/列表：${collections.length} 个`);
       }
       this.state.counts.collections = collections.length;
+      if (this.liveSnapshot) {
+        this.liveSnapshot.collections = collections;
+        await this.writeLiveSnapshot();
+      }
       this.setStage('collections', 86, `合集处理完成：${collections.length} 个`);
 
       if (this.options.cacheVideos) {
@@ -390,6 +479,7 @@ export class CrawlJob {
             if (danmaku.path) this.state.counts.danmaku += danmaku.count;
           }
           this.log(`弹幕下载完成：${this.state.counts.danmaku} 条`);
+          if (this.liveSnapshot) await this.writeLiveSnapshot();
         }
       }
 
@@ -417,6 +507,7 @@ export class CrawlJob {
           task.item.comments = await this.getComments(task.type, task.oid, ctx, task.kind);
         }
         this.log(`评论抓取完成：${this.state.counts.comments} 条`);
+        if (this.liveSnapshot) await this.writeLiveSnapshot();
       }
 
       this.checkAbort();
@@ -487,7 +578,7 @@ export class CrawlJob {
     const snapshot = {
       schema: 1,
       app: 'BiliSpace Clone',
-      appVersion: '1.0.7',
+      appVersion: '1.0.8',
       capturedAt,
       mid: this.mid,
       profile,
@@ -498,7 +589,7 @@ export class CrawlJob {
       collections,
       options: {
         cacheVideos: Boolean(this.options.cacheVideos),
-        quality: Number(this.options.quality || 64),
+        quality: Number(this.options.quality || 80),
         commentMode: this.options.commentMode || 'all',
         commentLimit: Number(this.options.commentLimit || 0),
         fullReplies: this.options.fullReplies !== false,
