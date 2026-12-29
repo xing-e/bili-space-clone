@@ -21,6 +21,23 @@ function emptyComments() {
   return { top: null, list: [], count: 0, fetched: 0, disabled: false, limitHit: false };
 }
 
+function normalizeTargets(value) {
+  const list = Array.isArray(value) ? value : [];
+  const out = [];
+  const seen = new Set();
+  for (const item of list.slice(0, 200)) {
+    const type = String(item?.type || '').toLowerCase();
+    const id = String(item?.id || item?.bvid || '').trim();
+    if (!['video', 'dynamic', 'article'].includes(type)) continue;
+    if (!/^[0-9A-Za-z_-]{1,40}$/.test(id)) continue;
+    const key = type + ':' + id;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ type, id });
+  }
+  return out;
+}
+
 function mediaStats(snapshot) {
   const pages = (snapshot.videos || []).flatMap((video) => video.pages || []);
   return {
@@ -62,6 +79,7 @@ export class ResumeJob {
     this.signal = this.controller.signal;
     this.cancelled = false;
     this.failures = [];
+    this.targets = normalizeTargets(options.targets);
     this.commentsAdded = 0;
     this.initialComments = 0;
     this.initialCounts = null;
@@ -83,6 +101,8 @@ export class ResumeJob {
       livePath: `/mirror/${this.mid}/`,
       liveUpdatedAt: null,
       resume: true,
+      partial: this.targets.length > 0,
+      targets: this.targets,
     };
   }
 
@@ -199,12 +219,158 @@ export class ResumeJob {
     }
   }
 
+  async runTargeted(snapshot, assets, ctx) {
+    const videos = snapshot.videos || [];
+    const dynamics = snapshot.dynamics || [];
+    const articles = snapshot.articles || [];
+    for (const target of this.targets) {
+      if (target.type === 'video' && !videos.some((video) => video.bvid === target.id)) {
+        this.log(`未找到视频 ${target.id}，跳过`, 'warn');
+      } else if (target.type === 'dynamic' && !dynamics.some((dynamic) => dynamic.id === target.id)) {
+        this.log(`未找到动态 ${target.id}，跳过`, 'warn');
+      } else if (target.type === 'article' && !articles.some((article) => article.id === target.id)) {
+        this.log(`未找到专栏 ${target.id}，跳过`, 'warn');
+      }
+    }
+    const videoTargets = this.targets
+      .filter((target) => target.type === 'video')
+      .map((target) => videos.find((video) => video.bvid === target.id))
+      .filter(Boolean);
+    const dynamicTargets = this.targets
+      .filter((target) => target.type === 'dynamic')
+      .map((target) => dynamics.find((dynamic) => dynamic.id === target.id))
+      .filter(Boolean);
+    const articleTargets = this.targets
+      .filter((target) => target.type === 'article')
+      .map((target) => articles.find((article) => article.id === target.id))
+      .filter(Boolean);
+
+    if (this.options.includeDanmaku !== false) {
+      const pages = [];
+      const seenPages = new Set();
+      for (const video of videoTargets) {
+        for (const page of video.pages || []) {
+          const media = page.media;
+          if (!media) continue;
+          const cid = String(page.cid || media.cid || '');
+          if (!cid) continue;
+          if (media.danmakuPath && media.danmakuCount > 0) continue;
+          const key = video.bvid + ':' + cid;
+          if (seenPages.has(key)) continue;
+          seenPages.add(key);
+          pages.push({ video, page, media, cid });
+        }
+      }
+      if (pages.length) {
+        this.setStage('danmaku', 10, `补充弹幕 0/${pages.length}`);
+        for (let index = 0; index < pages.length; index += 1) {
+          this.checkAbort();
+          const { video, page, media, cid } = pages[index];
+          this.setStage('danmaku', 10 + ((index + 1) / pages.length) * 20, `补充弹幕 ${index + 1}/${pages.length}：${video.bvid} P${page.page || 1}`);
+          const relativeBase = path.posix.join('media', video.bvid);
+          const danmaku = await createDanmakuFile({
+            client: this.client,
+            bvid: video.bvid,
+            cid,
+            buildDir: this.mirrorDir,
+            relativeBase,
+            log: (message, level) => this.log(message, level),
+          });
+          media.danmakuPath = danmaku.path;
+          media.danmakuCount = danmaku.count;
+          media.danmaku = danmaku.list;
+          if (!media.cached) {
+            this.log(`弹幕已补充：${video.bvid} P${page.page || 1}（${danmaku.count} 条）；该视频尚未缓存，播放器需缓存后才会显示弹幕`, 'warn');
+          } else {
+            this.log(`弹幕已补充：${video.bvid} P${page.page || 1}（${danmaku.count} 条）`);
+          }
+          await this.writeLive(snapshot, assets);
+        }
+      } else if (videoTargets.length) {
+        this.log('所选视频的弹幕已存在或没有可补充的分 P');
+      }
+    } else {
+      this.log('已关闭弹幕补充');
+    }
+
+    if (this.options.includeComments === false || this.options.commentMode === 'none') {
+      this.log('评论补充已关闭');
+      return;
+    }
+    const taskMap = new Map();
+    const addTask = (item, type, oid, count, label) => {
+      if (!type || !oid) return;
+      const key = type + ':' + oid;
+      let task = taskMap.get(key);
+      if (!task) {
+        task = { type, oid, count: Number(count || 0), items: [], labels: [] };
+        taskMap.set(key, task);
+      }
+      task.items.push(item);
+      task.labels.push(label);
+      task.count = Math.max(task.count, Number(count || 0));
+    };
+    for (const video of videoTargets) {
+      addTask(video, 1, String(video.commentOid || video.aid || ''), video.commentCount, `视频 ${video.bvid}`);
+    }
+    for (const dynamic of dynamicTargets) {
+      if (dynamic.commentDisabled || !dynamic.commentType || !dynamic.commentOid) {
+        this.log(`动态 ${dynamic.id} 评论已关闭或缺少评论信息，跳过`, 'warn');
+        continue;
+      }
+      addTask(dynamic, dynamic.commentType, String(dynamic.commentOid), dynamic.commentCount, `动态 ${dynamic.id}`);
+    }
+    for (const article of articleTargets) {
+      addTask(article, article.commentType || 12, String(article.commentOid || article.id), article.commentCount, `专栏 ${article.id}`);
+    }
+    const tasks = [...taskMap.values()];
+    if (!tasks.length) {
+      this.log('没有可补充的评论目标');
+      return;
+    }
+    this.setStage('comments', 50, `补充评论 0/${tasks.length}`);
+    for (let index = 0; index < tasks.length; index += 1) {
+      this.checkAbort();
+      const task = tasks[index];
+      const label = task.labels.join(' / ');
+      this.setStage('comments', 50 + ((index + 1) / tasks.length) * 45, `补充评论 ${index + 1}/${tasks.length}：${label}`);
+      const existing = task.items[0]?.comments || emptyComments();
+      const result = await this.resolveComments({
+        type: task.type,
+        oid: task.oid,
+        existing,
+        existingCount: task.count,
+        ctx,
+        label,
+      });
+      for (const item of task.items) item.comments = result;
+      await this.writeLive(snapshot, assets);
+    }
+    const finalComments = cachedCommentCount(snapshot);
+    const addedComments = Math.max(0, finalComments - this.initialComments);
+    this.log(`评论补充完成：本次补充 ${addedComments} 条，已有评论 ${finalComments} 条（${this.initialComments}+${addedComments}）`);
+  }
+
   async run() {
     this.state.status = 'running';
     this.state.startedAt = Date.now();
-    this.log(`继续复刻 UID ${this.mid}（在原镜像上增量更新）`);
+    this.log(this.targets.length ? `补充评论/弹幕 UID ${this.mid}（${this.targets.length} 项）` : `继续复刻 UID ${this.mid}（在原镜像上增量更新）`);
     try {
-      const snapshot = JSON.parse(await fs.readFile(this.snapshotFile, 'utf8'));
+      let snapshot = JSON.parse(await fs.readFile(this.snapshotFile, 'utf8'));
+      try {
+        const dataJs = await fs.readFile(path.join(this.mirrorDir, 'data.js'), 'utf8');
+        const eq = dataJs.indexOf('=');
+        const semi = dataJs.lastIndexOf(';');
+        if (eq > 0 && semi > eq) {
+          const live = JSON.parse(dataJs.slice(eq + 1, semi).trim());
+          if (live && String(live.mid) === String(this.mid) && live.updatedAt && (!snapshot.updatedAt || Date.parse(live.updatedAt) > Date.parse(snapshot.updatedAt))) {
+            this.log('检测到较新的实时镜像数据，已作为继续复刻的基础');
+            snapshot = live;
+          }
+        }
+      } catch {
+        // data.js 不可用时继续使用 snapshot.json
+      }
       snapshot.videos = snapshot.videos || [];
       snapshot.dynamics = snapshot.dynamics || [];
       snapshot.articles = snapshot.articles || [];
@@ -226,6 +392,10 @@ export class ResumeJob {
       await assets.init();
       const ctx = { assets, ownerMid: this.mid };
 
+      const targeted = this.targets.length > 0;
+      if (targeted) {
+        await this.runTargeted(snapshot, assets, ctx);
+      } else {
       this.setStage('profile', 2, '更新账号资料…');
       try {
         const info = await this.client.fetchProfile(this.mid, { signal: this.signal });
@@ -628,10 +798,12 @@ export class ResumeJob {
         this.log(`评论补抓完成：本次补充 ${addedComments} 条，已有评论 ${finalComments} 条（${this.initialComments}+${addedComments}）`);
       }
 
+      }
+
       if (snapshot.profile) {
         recomputeProfileStats(snapshot.profile, snapshot.videos, snapshot.dynamics, snapshot.articles);
       }
-      snapshot.options = { ...(snapshot.options || {}), ...this.options };
+      if (!targeted) snapshot.options = { ...(snapshot.options || {}), ...this.options };
       snapshot.capturedAt = new Date().toISOString();
       snapshot.updatedAt = snapshot.capturedAt;
       snapshot.stats = {
@@ -695,7 +867,7 @@ export class ResumeJob {
       );
 
       this.state.result = { mid: this.mid, path: `/mirror/${this.mid}/`, meta };
-      this.setStage('done', 100, '增量复刻完成');
+      this.setStage('done', 100, targeted ? '补充完成' : '增量复刻完成');
       this.state.status = 'complete';
       this.state.finishedAt = Date.now();
       const added = this.initialCounts ? {
@@ -706,7 +878,7 @@ export class ResumeJob {
         comments: Math.max(0, cachedCommentCount(snapshot) - this.initialCounts.comments),
       } : { videos: 0, dynamics: 0, articles: 0, collections: 0, comments: 0 };
       this.log(`本次补充：投稿 +${added.videos}、动态 +${added.dynamics}、专栏 +${added.articles}、合集 +${added.collections}、评论 +${added.comments}（原有 ${this.initialCounts?.comments ?? 0}，现有 ${snapshot.stats.comments}）`);
-      this.log(`继续复刻完成：投稿 ${snapshot.stats.videos}、动态 ${snapshot.stats.dynamics}、评论 ${snapshot.stats.comments}，镜像 ${formatBytes(meta.sizeBytes)}`);
+      this.log(`${targeted ? '补充' : '继续复刻'}完成：投稿 ${snapshot.stats.videos}、动态 ${snapshot.stats.dynamics}、评论 ${snapshot.stats.comments}，镜像 ${formatBytes(meta.sizeBytes)}`);
     } catch (error) {
       const aborted = this.cancelled || error?.name === 'AbortError';
       this.state.status = aborted ? 'cancelled' : 'error';

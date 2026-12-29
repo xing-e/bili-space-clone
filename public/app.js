@@ -360,13 +360,14 @@
     const pct = Math.max(0, Math.min(100, Number(job.progress) || 0));
     const pctText = pct.toFixed(2);
     const active = ['running', 'queued'].includes(job.status);
+    const partial = Boolean(job.partial);
     const title = job.status === 'complete'
-      ? (job.resume ? '增量复刻完成' : '复刻完成')
+      ? (partial ? '补充完成' : job.resume ? '增量复刻完成' : '复刻完成')
       : job.status === 'error'
-        ? (job.resume ? '继续复刻失败' : '复刻失败')
+        ? (partial ? '补充失败' : job.resume ? '继续复刻失败' : '复刻失败')
         : job.status === 'cancelled'
           ? '任务已取消'
-          : `${job.resume ? '继续复刻' : '复刻'} UID ${job.mid}`;
+          : `${partial ? '补充评论/弹幕' : job.resume ? '继续复刻' : '复刻'} UID ${job.mid}`;
     const c = job.counts || {};
     const cards = [
       { label: '投稿', value: c.videos || 0 },
@@ -389,7 +390,7 @@
     const cancelDisabled = active ? '' : ' disabled';
     return `<article class="job-card" data-job-id="${esc(job.id)}">
       <div class="job-card-head">
-        <div><div class="job-card-title">${esc(title)}</div><div class="job-card-sub">UID ${esc(job.mid)} · ${job.resume ? '继续复刻' : '全量复刻'}</div></div>
+        <div><div class="job-card-title">${esc(title)}</div><div class="job-card-sub">UID ${esc(job.mid)} · ${job.partial ? '补充评论/弹幕' : job.resume ? '继续复刻' : '全量复刻'}</div></div>
         <div class="job-card-actions">
           <span class="pill ${st.cls}">${st.text}</span>
           <button class="btn btn-sm btn-danger" type="button" data-action="cancel-job" data-job-id="${esc(job.id)}"${cancelDisabled}>取消任务</button>

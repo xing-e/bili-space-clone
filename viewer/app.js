@@ -27,6 +27,18 @@
     replyTo: null,
     playerCleanup: null,
     playerEngine: null,
+    supplement: {
+      selected: {},
+      query: '',
+      serviceChecked: false,
+      service: null,
+      job: null,
+      jobTimer: null,
+      loading: false,
+      includeComments: true,
+      includeDanmaku: true,
+      error: '',
+    },
     local: loadLocal(),
   };
 
@@ -93,6 +105,34 @@
     if (height >= 720) return '720P';
     if (height >= 480) return '480P';
     return '360P';
+  }
+  function formatLogTime(value) {
+    const d = new Date(Number(value) || Date.now());
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  }
+  function commentTotal(comments) {
+    if (!comments) return 0;
+    let total = comments.top ? 1 : 0;
+    for (const item of comments.list || []) total += 1 + (item.replies?.length || 0);
+    return total;
+  }
+  function supplementKey(type, id) {
+    return type + ':' + id;
+  }
+  function supplementSelectedCount() {
+    return Object.keys(state.supplement.selected).length;
+  }
+  async function supplementFetch(url, options) {
+    const response = await fetch(url, options);
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = new Error(data.error || `HTTP ${response.status}`);
+      error.status = response.status;
+      error.data = data;
+      throw error;
+    }
+    return data;
   }
 
   function avatar(url) {
@@ -181,6 +221,7 @@
     tabs.push(
       { id: 'videos', label: '投稿', count: (S.videos || []).length },
       { id: 'dynamics', label: '动态', count: (S.dynamics || []).length },
+      { id: 'supplement', label: '+ 补充', supplement: true },
     );
     if ((S.articles || []).length) tabs.push({ id: 'articles', label: '专栏', count: S.articles.length });
     if ((S.collections || []).length) tabs.push({ id: 'collections', label: '合集', count: S.collections.length });
@@ -237,7 +278,7 @@
             <div class="stat-item"><span class="stat-num">${formatCount(p.stats.views)}</span><span class="stat-label">播放</span></div>
           </div>
           <nav class="profile-tabs" aria-label="空间导航">
-            ${tabs.map((tab) => `<button class="tab ${state.tab === tab.id ? 'active' : ''}" data-tab="${tab.id}">${esc(tab.label)}${tab.count !== undefined ? `<span class="tab-count">${formatCount(tab.count)}</span>` : ''}</button>`).join('')}
+            ${tabs.map((tab) => `<button class="tab ${tab.supplement ? 'tab-supplement' : ''} ${state.tab === tab.id ? 'active' : ''}" data-tab="${tab.id}"${tab.supplement ? ' title="只补充勾选的动态/视频评论和视频弹幕"' : ''}>${esc(tab.label)}${tab.count !== undefined ? `<span class="tab-count">${formatCount(tab.count)}</span>` : ''}</button>`).join('')}
           </nav>
         </section>
       </div>
@@ -519,7 +560,7 @@
     const pattern = tokens
       .slice()
       .sort((a, b) => b.length - a.length)
-      .map((token) => token.replace(/[.*+?^${}()|[\]\\]/g, '\\  function renderPageInner() {'))
+      .map((token) => token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
       .join('|');
     const re = new RegExp('(' + pattern + ')', 'gi');
     return raw.split(re).map((part, index) => index % 2 === 1 ? `<mark>${esc(part)}</mark>` : esc(part)).join('');
@@ -719,8 +760,341 @@
     </div></main>`;
   }
 
+  function supplementItems() {
+    const items = [];
+    for (const dynamic of S.dynamics || []) {
+      const title = dynamic.title || dynamic.text || ('动态 ' + dynamic.id);
+      const selectable = !dynamic.commentDisabled && Boolean(dynamic.commentType && dynamic.commentOid);
+      items.push({
+        key: supplementKey('dynamic', dynamic.id),
+        type: 'dynamic',
+        id: dynamic.id,
+        title,
+        search: [title, dynamic.id, dynamic.author?.name, dynamic.videoCard?.title, dynamic.articleCard?.title, dynamic.topic?.name].filter(Boolean).join(' ').toLowerCase(),
+        meta: `动态 · 评论 ${commentTotal(dynamic.comments)}/${dynamic.commentCount || 0}`,
+        selectable,
+      });
+    }
+    for (const video of S.videos || []) {
+      const selectable = Boolean(video.commentOid || video.aid);
+      const danmaku = (video.pages || []).reduce((sum, page) => sum + (page.media?.danmakuCount || 0), 0);
+      const cached = (video.pages || []).some((page) => page.media?.cached);
+      items.push({
+        key: supplementKey('video', video.bvid),
+        type: 'video',
+        id: video.bvid,
+        title: video.title,
+        search: [video.title, video.bvid, video.desc, ...(video.tags || [])].filter(Boolean).join(' ').toLowerCase(),
+        meta: `视频 · ${cached ? '已缓存' : '仅首帧'} · 评论 ${commentTotal(video.comments)}/${video.commentCount || 0} · 弹幕 ${formatCount(danmaku)}`,
+        selectable,
+      });
+    }
+    for (const article of S.articles || []) {
+      const title = article.title || ('专栏 ' + article.id);
+      const selectable = Boolean(article.commentOid || article.id);
+      items.push({
+        key: supplementKey('article', article.id),
+        type: 'article',
+        id: article.id,
+        title,
+        search: [title, article.id, article.summary].filter(Boolean).join(' ').toLowerCase(),
+        meta: `专栏 · 评论 ${commentTotal(article.comments)}/${article.commentCount || 0}`,
+        selectable,
+      });
+    }
+    return items;
+  }
+
+  function supplementFilteredItems() {
+    const query = state.supplement.query.trim().toLowerCase();
+    const items = supplementItems();
+    return query ? items.filter((item) => item.search.includes(query)) : items;
+  }
+
+  function renderSupplementRow(item) {
+    const checked = Boolean(state.supplement.selected[item.key]);
+    return `<label class="supplement-row ${checked ? 'selected' : ''} ${item.selectable ? '' : 'disabled'}">
+      <input type="checkbox" data-supplement-select="${esc(item.key)}"${checked ? ' checked' : ''}${item.selectable ? '' : ' disabled'}>
+      <span class="supplement-row-main">
+        <span class="supplement-row-title" title="${esc(item.title)}">${esc(item.title)}</span>
+        <span class="supplement-row-meta">${esc(item.meta)}${item.selectable ? '' : ' · 评论不可补充'}</span>
+      </span>
+    </label>`;
+  }
+
+  function renderSupplementListsHTML() {
+    const items = supplementFilteredItems();
+    if (!items.length) return '<div class="supplement-empty">没有匹配的内容</div>';
+    const groups = [
+      { label: '动态', items: items.filter((item) => item.type === 'dynamic') },
+      { label: '视频（投稿与动态视频）', items: items.filter((item) => item.type === 'video') },
+      { label: '专栏', items: items.filter((item) => item.type === 'article') },
+    ].filter((group) => group.items.length);
+    return groups.map((group) => `<section class="supplement-group">
+      <div class="supplement-group-head"><h3>${esc(group.label)}</h3><span>${group.items.length} 项</span></div>
+      <div class="supplement-list">${group.items.map(renderSupplementRow).join('')}</div>
+    </section>`).join('');
+  }
+
+  function supplementBusy() {
+    const supp = state.supplement;
+    if (supp.job && ['running', 'queued'].includes(supp.job.status)) return true;
+    const active = supp.service?.activeJob;
+    return Boolean(active && ['running', 'queued'].includes(active.status));
+  }
+
+  function updateSupplementSelectionUI() {
+    const supp = state.supplement;
+    const count = supplementSelectedCount();
+    const countEl = document.getElementById('supplement-selected-count');
+    if (countEl) countEl.textContent = `已选 ${count} 项`;
+    const start = document.getElementById('supplement-start');
+    if (!start) return;
+    const service = supp.service;
+    const ready = location.protocol !== 'file:' && service && service.ok && service.loggedIn;
+    const busy = supplementBusy();
+    start.disabled = !ready || count === 0 || busy || supp.loading;
+    start.textContent = supp.loading ? '正在创建…' : busy ? '任务进行中…' : '开始补充';
+  }
+
+  function renderSupplementServiceHTML() {
+    const supp = state.supplement;
+    if (location.protocol === 'file:') {
+      return `<div class="supplement-notice warn">当前是通过本地文件打开的，补充功能需要本地服务。请用启动器启动，或访问 <code>http://127.0.0.1:43110/mirror/${esc(S.profile.mid)}/</code>。</div>`;
+    }
+    if (!supp.serviceChecked) {
+      return '<div class="supplement-notice">正在检测本地服务…</div>';
+    }
+    const service = supp.service;
+    if (!service) return '<div class="supplement-notice">正在检测本地服务…</div>';
+    if (!service.ok) {
+      return `<div class="supplement-notice warn">无法连接本地服务：${esc(service.error || '请确认启动器正在运行')} <button class="btn btn-sm" type="button" data-action="supplement-retry-service">重新检测</button></div>`;
+    }
+    if (!service.loggedIn) {
+      return `<div class="supplement-notice warn">本地服务已连接，但还没有登录 B 站账号。请先在控制台扫码登录，再回来补充。 <button class="btn btn-sm" type="button" data-action="supplement-retry-service">重新检测</button></div>`;
+    }
+    const active = service.activeJob && ['running', 'queued'].includes(service.activeJob.status) ? service.activeJob : null;
+    if (active) {
+      return `<div class="supplement-notice info">该 UID 有任务正在运行（${esc(active.partial ? '补充评论/弹幕' : '继续复刻')}），请等待完成后再补充。</div>`;
+    }
+    return `<div class="supplement-notice ok">本地服务已连接${service.user?.name ? ' · ' + esc(service.user.name) : ''}。只会抓取勾选的条目，不会重新克隆其他投稿和动态。</div>`;
+  }
+
+  function renderSupplementProgressInner() {
+    const job = state.supplement.job;
+    if (!job) return '<div class="supplement-empty">还没有补充任务。勾选内容后点击“开始补充”。</div>';
+    const statusMap = {
+      queued: { text: '排队中', cls: 'soft' },
+      running: { text: '运行中', cls: 'pink' },
+      complete: { text: '已完成', cls: 'green' },
+      error: { text: '失败', cls: 'warn' },
+      cancelled: { text: '已取消', cls: 'soft' },
+    };
+    const st = statusMap[job.status] || statusMap.queued;
+    const pct = Math.max(0, Math.min(100, Number(job.progress) || 0)).toFixed(2);
+    const logs = (job.logs || []).slice(-8);
+    const result = job.status === 'complete'
+      ? `<div class="supplement-result"><div><strong>补充完成</strong><span>刷新镜像页面即可看到新评论和弹幕。</span></div><button class="btn btn-primary btn-sm" type="button" data-action="supplement-reload">刷新镜像</button></div>`
+      : job.status === 'error'
+        ? `<div class="supplement-result error"><div><strong>补充失败</strong><span>${esc(job.error || '未知错误')}</span></div></div>`
+        : job.status === 'cancelled'
+          ? '<div class="supplement-result error"><div><strong>任务已取消</strong></div></div>'
+          : '';
+    return `<div class="supplement-progress-head">
+        <div><div class="supplement-kicker">SUPPLEMENT JOB</div><h2>${esc(job.partial ? '补充评论/弹幕' : '继续复刻')} · UID ${esc(job.mid)}</h2></div>
+        <span class="supplement-status ${st.cls}">${st.text}</span>
+      </div>
+      <div class="supplement-progress-stage"><span>${esc(job.message || '')}</span><b>${pct}%</b></div>
+      <div class="supplement-progress-track"><div class="supplement-progress-bar" style="width:${pct}%"></div></div>
+      <div class="supplement-logs">${logs.length
+        ? logs.map((entry) => `<div class="${esc(entry.level || 'info')}"><time>${formatLogTime(entry.time)}</time><span>${esc(entry.message)}</span></div>`).join('')
+        : '<div><time>--:--:--</time><span>等待日志…</span></div>'}</div>
+      ${result}`;
+  }
+
+  function renderSupplementPage() {
+    const supp = state.supplement;
+    const selected = supplementSelectedCount();
+    const service = supp.service;
+    const ready = location.protocol !== 'file:' && service && service.ok && service.loggedIn;
+    const busy = supplementBusy();
+    const canStart = ready && selected > 0 && !busy && !supp.loading;
+    return `<main class="page"><div class="container">
+      <div class="toolbar">
+        <div class="toolbar-left"><h2 class="section-title" style="margin:0">补充评论 / 弹幕</h2><span class="section-sub">只抓取勾选内容，不重新克隆全部投稿和动态</span></div>
+        <span class="supplement-pill ${ready ? 'ok' : 'warn'}">${ready ? '服务已连接' : '服务未就绪'}</span>
+      </div>
+      ${renderSupplementServiceHTML()}
+      <section class="card pad supplement-card">
+        <div class="supplement-top">
+          <input id="supplement-filter" class="supplement-filter" type="search" value="${esc(supp.query)}" placeholder="筛选动态、视频或专栏…">
+          <div class="supplement-options">
+            <label><input type="checkbox" id="supplement-comments"${supp.includeComments ? ' checked' : ''}> 补充评论</label>
+            <label><input type="checkbox" id="supplement-danmaku"${supp.includeDanmaku ? ' checked' : ''}> 补充弹幕（仅视频）</label>
+          </div>
+        </div>
+        <div id="supplement-lists" class="supplement-lists">${renderSupplementListsHTML()}</div>
+        <div class="supplement-actions">
+          <span id="supplement-selected-count">已选 ${selected} 项</span>
+          <button class="btn btn-sm" type="button" data-action="supplement-clear">清空选择</button>
+          <button class="btn btn-sm btn-ghost" type="button" data-action="supplement-select-all">全选当前筛选</button>
+          <button class="btn btn-primary" id="supplement-start" type="button" data-action="supplement-start"${canStart ? '' : ' disabled'}>${busy ? '任务进行中…' : supp.loading ? '正在创建…' : '开始补充'}</button>
+        </div>
+        ${supp.error ? `<div class="supplement-notice warn">${esc(supp.error)}</div>` : ''}
+      </section>
+      <section id="supplement-progress" class="card pad supplement-progress">${renderSupplementProgressInner()}</section>
+    </div></main>`;
+  }
+
+  async function ensureSupplementService() {
+    const supp = state.supplement;
+    if (supp.serviceChecked) return;
+    supp.serviceChecked = true;
+    if (location.protocol === 'file:') {
+      supp.service = { ok: false, file: true };
+      if (state.tab === 'supplement') renderPage();
+      return;
+    }
+    supp.service = null;
+    if (state.tab === 'supplement') renderPage();
+    try {
+      const data = await supplementFetch('/api/meta');
+      const active = (data.activeJobs || []).find((job) => String(job.mid) === String(S.profile.mid) && ['running', 'queued'].includes(job.status));
+      supp.service = {
+        ok: true,
+        loggedIn: Boolean(data.loggedIn),
+        user: data.user || null,
+        activeJob: active || null,
+      };
+      if (active && active.partial && !supp.job) {
+        supp.job = active;
+        startSupplementPoll(active.id);
+      }
+    } catch (error) {
+      supp.service = { ok: false, error: error.message };
+    }
+    if (state.tab === 'supplement') renderPage();
+  }
+
+  function stopSupplementPoll() {
+    if (state.supplement.jobTimer) {
+      clearInterval(state.supplement.jobTimer);
+      state.supplement.jobTimer = null;
+    }
+  }
+
+  function updateSupplementProgress() {
+    const panel = document.getElementById('supplement-progress');
+    if (panel) panel.innerHTML = renderSupplementProgressInner();
+    updateSupplementSelectionUI();
+  }
+
+  function startSupplementPoll(jobId) {
+    stopSupplementPoll();
+    state.supplement.jobTimer = setInterval(async () => {
+      try {
+        const job = await supplementFetch('/api/jobs/' + encodeURIComponent(jobId));
+        state.supplement.job = job;
+        if (!['running', 'queued'].includes(job.status)) {
+          stopSupplementPoll();
+          if (state.supplement.service) state.supplement.service.activeJob = null;
+        }
+        updateSupplementProgress();
+      } catch (error) {
+        stopSupplementPoll();
+        state.supplement.error = error.message;
+        if (state.supplement.service) state.supplement.service.activeJob = null;
+        updateSupplementProgress();
+      }
+    }, 1000);
+  }
+
+  async function startSupplement() {
+    const supp = state.supplement;
+    if (location.protocol === 'file:') {
+      toast('补充功能需要本地服务，请通过启动器打开');
+      return;
+    }
+    if (!supp.includeComments && !supp.includeDanmaku) {
+      toast('至少选择“补充评论”或“补充弹幕”');
+      return;
+    }
+    const keys = Object.keys(supp.selected);
+    if (!keys.length) {
+      toast('请先勾选要补充的动态或视频');
+      return;
+    }
+    const service = supp.service;
+    if (!service || !service.ok) {
+      toast('本地服务未连接');
+      return;
+    }
+    if (!service.loggedIn) {
+      toast('请先在控制台扫码登录 B 站账号');
+      return;
+    }
+    if (supplementBusy()) {
+      toast('已有任务正在运行，请等待完成');
+      return;
+    }
+    const targets = keys.map((key) => {
+      const index = key.indexOf(':');
+      return { type: key.slice(0, index), id: key.slice(index + 1) };
+    });
+    supp.loading = true;
+    supp.error = '';
+    updateSupplementSelectionUI();
+    try {
+      const data = await supplementFetch('/api/crawl', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mid: S.profile.mid,
+          resume: true,
+          partial: true,
+          targets,
+          cacheVideos: false,
+          quality: 80,
+          commentMode: 'all',
+          commentLimit: 2000,
+          fullReplies: true,
+          includeDynamics: false,
+          includeArticles: false,
+          includeCollections: false,
+          maxVideos: 0,
+          maxDynamics: 0,
+          includeComments: supp.includeComments,
+          includeDanmaku: supp.includeDanmaku,
+        }),
+      });
+      supp.loading = false;
+      supp.job = data.job;
+      if (supp.service) supp.service.activeJob = data.job;
+      updateSupplementProgress();
+      startSupplementPoll(data.jobId);
+      toast('已开始补充所选内容');
+    } catch (error) {
+      supp.loading = false;
+      if (error.status === 409) {
+        supp.error = error.data?.error || '该 UID 已有任务正在运行或排队中';
+        if (error.data?.job) {
+          supp.job = error.data.job;
+          if (supp.service) supp.service.activeJob = error.data.job;
+          startSupplementPoll(error.data.job.id);
+        }
+      } else if (error.status === 401) {
+        supp.error = '请先在控制台扫码登录 B 站账号';
+      } else {
+        supp.error = error.message || '创建补充任务失败';
+      }
+      updateSupplementProgress();
+      toast(supp.error);
+    }
+  }
+
   function renderPageInner() {
     if (state.tab === 'search') return renderSearchPage();
+    if (state.tab === 'supplement') return renderSupplementPage();
     if (state.tab === 'videos') return renderVideosPage();
     if (state.tab === 'dynamics') return renderDynamicsPage();
     if (state.tab === 'articles') return renderArticlesPage();
@@ -1337,6 +1711,7 @@
     if (state.modal) closeModal();
     if (state.lightbox) closeLightbox();
     renderApp();
+    if (tab === 'supplement') ensureSupplementService();
     try { history.replaceState(null, '', '#' + tab); } catch (error) { /* file:// 可能不允许 */ }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
@@ -1407,6 +1782,30 @@
     if (target.classList.contains('lightbox')) { closeLightbox(); return; }
 
     if (target.closest('[data-clear-search]')) { clearSearch(); return; }
+    if (target.closest('[data-action="supplement-start"]')) { startSupplement(); return; }
+    if (target.closest('[data-action="supplement-clear"]')) {
+      state.supplement.selected = {};
+      state.supplement.error = '';
+      renderPage();
+      return;
+    }
+    if (target.closest('[data-action="supplement-select-all"]')) {
+      for (const item of supplementFilteredItems()) {
+        if (item.selectable) state.supplement.selected[item.key] = true;
+      }
+      const lists = document.getElementById('supplement-lists');
+      if (lists) lists.innerHTML = renderSupplementListsHTML();
+      updateSupplementSelectionUI();
+      return;
+    }
+    if (target.closest('[data-action="supplement-reload"]')) { location.reload(); return; }
+    if (target.closest('[data-action="supplement-retry-service"]')) {
+      state.supplement.serviceChecked = false;
+      state.supplement.service = null;
+      state.supplement.error = '';
+      ensureSupplementService();
+      return;
+    }
     if (target.closest('[data-close-modal]')) { closeModal(); return; }
     if (target.matches('[data-modal-backdrop]')) { closeModal(); return; }
 
@@ -1544,12 +1943,33 @@
       state.focusVideoSearch = true;
       renderPage();
     }
+    if (event.target.id === 'supplement-filter') {
+      state.supplement.query = event.target.value;
+      const lists = document.getElementById('supplement-lists');
+      if (lists) lists.innerHTML = renderSupplementListsHTML();
+    }
   }
 
   function handleChange(event) {
     if (event.target.id === 'video-sort') {
       state.videoSort = event.target.value;
       renderPage();
+    }
+    if (event.target.id === 'supplement-comments') {
+      state.supplement.includeComments = event.target.checked;
+      return;
+    }
+    if (event.target.id === 'supplement-danmaku') {
+      state.supplement.includeDanmaku = event.target.checked;
+      return;
+    }
+    if (event.target.matches('[data-supplement-select]')) {
+      const key = event.target.dataset.supplementSelect;
+      if (event.target.checked) state.supplement.selected[key] = true;
+      else delete state.supplement.selected[key];
+      const row = event.target.closest('.supplement-row');
+      if (row) row.classList.toggle('selected', event.target.checked);
+      updateSupplementSelectionUI();
     }
   }
 
@@ -1591,6 +2011,7 @@
   const initialHash = location.hash.replace('#', '');
   if (tabsList().some((item) => item.id === initialHash)) state.tab = initialHash;
   renderApp();
+  if (state.tab === 'supplement') ensureSupplementService();
   if (new URLSearchParams(location.search).has('live')) {
     const banner = document.createElement('div');
     banner.className = 'live-banner';

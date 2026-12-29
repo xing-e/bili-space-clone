@@ -1,6 +1,6 @@
 {
   "name": "bili-space-clone",
-  "version": "1.0.9",
+  "version": "1.0.10",
   "description": "Bilibili 个人主页离线复刻机：扫码登录、按 UID 抓取资料/投稿/动态/评论/弹幕，并生成可离线浏览的交互式镜像。",
   "type": "module",
   "main": "server.js",

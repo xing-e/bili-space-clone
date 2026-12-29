@@ -147,6 +147,7 @@ function summarizeJob(job) {
     error: job.state.error,
     result: job.state.result,
     resume: Boolean(job.state.resume),
+    partial: Boolean(job.state.partial),
     livePath: job.state.livePath || null,
     liveUpdatedAt: job.state.liveUpdatedAt || null,
     logs: (job.state.logs || []).slice(-8),
@@ -219,6 +220,23 @@ function enqueueJob(job) {
   }
 }
 
+function cleanTargets(value) {
+  const list = Array.isArray(value) ? value.slice(0, 200) : [];
+  const out = [];
+  const seen = new Set();
+  for (const item of list) {
+    const type = String(item?.type || '').toLowerCase();
+    const id = String(item?.id || item?.bvid || '').trim();
+    if (!['video', 'dynamic', 'article'].includes(type)) continue;
+    if (!/^[0-9A-Za-z_-]{1,40}$/.test(id)) continue;
+    const key = type + ':' + id;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ type, id });
+  }
+  return out;
+}
+
 function cleanOptions(body = {}) {
   const qualityValue = Number(body.quality);
   const quality = qualityValue === 127 ? 127 : ([32, 64, 80, 112, 116, 120].includes(qualityValue) ? qualityValue : 80);
@@ -229,6 +247,7 @@ function cleanOptions(body = {}) {
   if (commentMode === 'hot') commentLimit = Math.min(100, commentLimit || 100);
   const maxVideos = Math.max(0, Math.min(10000, Math.floor(Number(body.maxVideos) || 0)));
   const maxDynamics = Math.max(0, Math.min(10000, Math.floor(Number(body.maxDynamics) || 0)));
+  const targets = cleanTargets(body.targets);
   return {
     cacheVideos: body.cacheVideos !== false,
     quality,
@@ -241,6 +260,10 @@ function cleanOptions(body = {}) {
     maxVideos,
     maxDynamics,
     forceComments: body.forceComments === true,
+    partial: body.partial === true || targets.length > 0,
+    targets,
+    includeComments: body.includeComments !== false,
+    includeDanmaku: body.includeDanmaku !== false,
   };
 }
 
@@ -270,7 +293,7 @@ app.get('/api/meta', async (req, res) => {
       runningJobs: runningJobs.size,
       queuedJobs: jobQueue.length,
       snapshots,
-      version: '1.0.0',
+      version: '1.0.10',
     });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -399,6 +422,9 @@ app.post('/api/crawl', async (req, res) => {
       return res.status(401).json({ error: '请先扫码登录 B 站账号，或选择游客模式' });
     }
     const options = cleanOptions(req.body);
+    if (!req.body?.resume && options.targets.length) {
+      return res.status(400).json({ error: '补充任务必须使用继续复刻模式' });
+    }
     let job;
     if (req.body?.resume) {
       const meta = await readJson(path.join(MIRRORS_DIR, mid, 'meta.json'), null);
