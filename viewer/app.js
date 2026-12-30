@@ -22,6 +22,7 @@
     searchTokens: [],
     searchResults: null,
     focusVideoSearch: false,
+    commentSort: 'likes',
     modal: null,
     lightbox: null,
     replyTo: null,
@@ -112,6 +113,15 @@
     const pad = (n) => String(n).padStart(2, '0');
     return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
   }
+  function sortComments(list) {
+    const sort = state.commentSort;
+    return (list || []).slice().sort((a, b) => {
+      if (sort === 'time-asc') return Number(a.time || 0) - Number(b.time || 0);
+      if (sort === 'time-desc') return Number(b.time || 0) - Number(a.time || 0);
+      return Number(b.like || 0) - Number(a.like || 0) || Number(b.time || 0) - Number(a.time || 0);
+    });
+  }
+
   function commentTotal(comments) {
     if (!comments) return 0;
     let total = comments.top && (comments.top.rpid || comments.top.name || comments.top.content) ? 1 : 0;
@@ -1222,7 +1232,7 @@
     const pics = (comment.pictures || []).length
       ? `<div class="comment-pics" data-lightbox-group>${comment.pictures.map((src) => `<img src="${esc(src)}" alt="" loading="lazy" data-lightbox>`).join('')}</div>`
       : '';
-    const replies = (comment.replies || []).map((child) => renderCommentHTML(child, { ...options, nested: true })).join('');
+    const replies = sortComments(comment.replies || []).map((child) => renderCommentHTML(child, { ...options, nested: true })).join('');
     return `<div class="comment" data-comment-id="${esc(comment.rpid)}">
       <img class="avatar-sm" src="${avatar(comment.avatar)}" alt="" loading="lazy">
       <div class="comment-main">
@@ -1269,7 +1279,7 @@
     const data = comments || { top: null, list: [], count: 0, fetched: 0, disabled: false, limitHit: false };
     const threadKey = options.threadKey;
     const local = getLocalComments(threadKey);
-    const list = (data.list || []).filter((item) => item && (item.rpid || item.name || item.content));
+    const list = sortComments((data.list || []).filter((item) => item && (item.rpid || item.name || item.content)));
     const top = data.top && (data.top.rpid || data.top.name || data.top.content) ? data.top : null;
     const fetched = (top ? 1 : 0) + list.reduce((sum, item) => sum + 1 + (item.replies?.length || 0), 0);
     const count = data.count || 0;
@@ -1286,7 +1296,12 @@
     ].join('');
     const empty = !body ? `<div class="empty" style="padding:24px 10px">${data.disabled ? '评论区已关闭，但你可以留下一条仅本机可见的笔记。' : S.options?.commentMode === 'none' ? '该镜像未缓存评论，你仍然可以写一条本地评论。' : '还没有评论，来写第一条本地评论吧。'}</div>` : '';
     const limitNote = data.limitHit ? `<div class="notice" style="margin:10px 0">已达到本次评论缓存上限，剩余评论未抓取。</div>` : '';
-    return `<div class="section-label"><span>评论 <small>${esc(summary)}</small></span><span class="local-only">本地互动</span></div>
+    const sortOptions = [
+      { value: 'likes', label: '按点赞' },
+      { value: 'time-asc', label: '时间正序' },
+      { value: 'time-desc', label: '时间倒序' },
+    ];
+    return `<div class="section-label"><span>评论 <small>${esc(summary)}</small></span><span class="comment-tools"><select class="comment-sort-select" data-comment-sort aria-label="评论排序">${sortOptions.map((option) => `<option value="${option.value}"${state.commentSort === option.value ? ' selected' : ''}>${option.label}</option>`).join('')}</select><span class="local-only">本地互动</span></span></div>
       ${renderCommentForm(threadKey)}
       ${limitNote}
       ${body}${empty}`;
@@ -1972,6 +1987,11 @@
     }
     if (event.target.id === 'supplement-refresh-likes') {
       state.supplement.refreshLikes = event.target.checked;
+      return;
+    }
+    if (event.target.matches('[data-comment-sort]')) {
+      state.commentSort = event.target.value;
+      if (state.modal) refreshComments(state.modal.commentOpts.threadKey);
       return;
     }
     if (event.target.matches('[data-supplement-select]')) {
