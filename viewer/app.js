@@ -89,7 +89,7 @@
     const d = typeof value === 'number' ? new Date(value * 1000) : new Date(value);
     if (Number.isNaN(d.getTime())) return '';
     const pad = (n) => String(n).padStart(2, '0');
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
   }
   function formatDuration(seconds) {
     const s = Math.max(0, Math.round(Number(seconds) || 0));
@@ -358,7 +358,7 @@
         <span class="video-duration">${esc(formatDuration(video.duration || firstPage?.duration))}</span>
       </div>
       <h3 class="video-title">${esc(video.title)}</h3>
-      <div class="video-meta"><span>${formatCount(video.stat?.view)} 播放</span><span>${formatCount(video.stat?.danmaku)} 弹幕</span><span>${esc(formatDate(video.pubdate).slice(0, 10))}</span>${quality ? `<span>${esc(quality)}</span>` : ''}</div>
+      <div class="video-meta"><span>${formatCount(video.stat?.view)} 播放</span><span>${formatCount(video.stat?.danmaku)} 弹幕</span><span>${esc(formatDate(video.pubdate))}</span>${quality ? `<span>${esc(quality)}</span>` : ''}</div>
     </article>`;
   }
 
@@ -373,7 +373,7 @@
       <div class="article-body">
         <h3 class="article-title">${esc(article.title)}</h3>
         <p class="article-summary">${esc(article.summary || '')}</p>
-        <div class="article-meta"><span>${formatCount(article.stats?.view)} 阅读</span><span>${formatCount(article.stats?.like)} 点赞</span><span>${formatCount(article.stats?.reply)} 评论</span><span>${esc(formatDate(article.publishTime).slice(0, 10))}</span></div>
+        <div class="article-meta"><span>${formatCount(article.stats?.view)} 阅读</span><span>${formatCount(article.stats?.like)} 点赞</span><span>${formatCount(article.stats?.reply)} 评论</span><span>${esc(formatDate(article.publishTime))}</span></div>
       </div>
     </article>`;
   }
@@ -636,7 +636,7 @@
         typeLabel: dynamic.typeLabel || '动态',
         title,
         snippet,
-        meta: `${dynamic.author?.name || ''}${dynamic.author?.mid ? ' · UID ' + dynamic.author.mid : ''} · ${dynamic.pubText || formatDate(dynamic.pubTs)}`,
+        meta: `${dynamic.author?.name || ''}${dynamic.author?.mid ? ' · UID ' + dynamic.author.mid : ''} · ${formatDate(dynamic.pubTs) || dynamic.pubText}`,
         open: `data-open-dynamic="${esc(dynamic.id)}"`,
       });
     }
@@ -1198,7 +1198,7 @@
     return `<article class="card dynamic-card" ${open}>
       <div class="dynamic-head">
         <img class="avatar-sm" src="${avatar(author.face)}" alt="" loading="lazy">
-        <div class="dynamic-author"><div class="dynamic-author-name">${esc(author.name || '')}${author.vip ? `<span class="vip-badge" style="font-size:10px;padding:1px 5px">${esc(author.vip)}</span>` : ''}${author.official ? '<span class="comment-badge up">认证</span>' : ''}${pinned}</div><div class="dynamic-time">${esc(dynamic.pubText || formatDate(dynamic.pubTs))}${dynamic.pubAction ? ' · ' + esc(dynamic.pubAction) : ''}${dynamic.location ? ' · ' + esc(dynamic.location) : ''}${author.mid ? ` · <span class="user-uid">UID ${esc(author.mid)}</span>` : ''}</div></div>
+        <div class="dynamic-author"><div class="dynamic-author-name">${esc(author.name || '')}${author.vip ? `<span class="vip-badge" style="font-size:10px;padding:1px 5px">${esc(author.vip)}</span>` : ''}${author.official ? '<span class="comment-badge up">认证</span>' : ''}${pinned}</div><div class="dynamic-time">${esc(formatDate(dynamic.pubTs) || dynamic.pubText)}${dynamic.pubAction ? ' · ' + esc(dynamic.pubAction) : ''}${dynamic.location ? ' · ' + esc(dynamic.location) : ''}${author.mid ? ` · <span class="user-uid">UID ${esc(author.mid)}</span>` : ''}</div></div>
         <span class="dynamic-type">${esc(dynamic.typeLabel || '动态')}</span>
       </div>
       ${title}${text}${renderImageGrid(dynamic.images)}${embed}${topic}${renderOrig(dynamic.orig)}
